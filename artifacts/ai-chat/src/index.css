@@ -121,6 +121,78 @@
   color-scheme: dark;
 }
 
+.light {
+  color-scheme: light;
+
+  --button-outline: rgba(0,0,0, .10);
+  --badge-outline: rgba(0,0,0, .05);
+  --opaque-button-border-intensity: 9;
+  --elevate-1: rgba(0,0,0, .04);
+  --elevate-2: rgba(0,0,0, .08);
+
+  /* Warm rice-paper light palette */
+  --background: 36 30% 96%;
+  --foreground: 240 10% 12%;
+  --border: 36 20% 86%;
+
+  --card: 36 30% 99%;
+  --card-foreground: 240 10% 12%;
+  --card-border: 36 20% 86%;
+
+  --sidebar: 36 25% 93%;
+  --sidebar-foreground: 240 10% 18%;
+  --sidebar-border: 36 20% 84%;
+  --sidebar-primary: 220 60% 45%;
+  --sidebar-primary-foreground: 0 0% 100%;
+  --sidebar-accent: 36 25% 88%;
+  --sidebar-accent-foreground: 240 10% 12%;
+  --sidebar-ring: 220 60% 45%;
+
+  --popover: 36 30% 99%;
+  --popover-foreground: 240 10% 12%;
+  --popover-border: 36 20% 86%;
+
+  --primary: 220 60% 45%;
+  --primary-foreground: 0 0% 100%;
+
+  --secondary: 36 25% 90%;
+  --secondary-foreground: 240 10% 12%;
+
+  --muted: 36 25% 90%;
+  --muted-foreground: 240 8% 38%;
+
+  --accent: 36 25% 86%;
+  --accent-foreground: 240 10% 12%;
+
+  --destructive: 0 70% 48%;
+  --destructive-foreground: 0 0% 100%;
+
+  --input: 36 25% 88%;
+  --ring: 220 60% 45%;
+}
+
+/* Ink-wash background overlay */
+.ink-bg {
+  position: relative;
+}
+.ink-bg::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: var(--ink-bg-image, none);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  opacity: var(--ink-bg-opacity, 0);
+  pointer-events: none;
+  z-index: 0;
+  transition: opacity 0.6s ease;
+}
+.ink-bg > * {
+  position: relative;
+  z-index: 1;
+}
+
 @layer base {
   * {
     @apply border-border;

@@ -1,0 +1,14 @@
+uploads = []
+outputs = []
+
+[[generated]]
+id = "YWqWmhJeFZ6Zsd5fh5n6j"
+uri = "file://artifacts/ai-chat/src/assets/ink-light.png"
+type = "image"
+title = "ink light bg"
+
+[[generated]]
+id = "YTzJMSx_c4Me2Q-w97W2d"
+uri = "file://artifacts/ai-chat/src/assets/ink-dark.png"
+type = "image"
+title = "ink dark bg"
