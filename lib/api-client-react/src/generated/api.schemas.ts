@@ -8,3 +8,39 @@
 export interface HealthStatus {
   status: string;
 }
+
+export interface OpenrouterConversation {
+  id: number;
+  title: string;
+  model: string;
+  createdAt: string;
+}
+
+export interface OpenrouterMessage {
+  id: number;
+  conversationId: number;
+  role: string;
+  content: string;
+  createdAt: string;
+}
+
+export interface CreateOpenrouterConversationBody {
+  title: string;
+  model: string;
+}
+
+export interface SendOpenrouterMessageBody {
+  content: string;
+}
+
+export interface OpenrouterConversationWithMessages {
+  id: number;
+  title: string;
+  model: string;
+  createdAt: string;
+  messages: OpenrouterMessage[];
+}
+
+export interface OpenrouterError {
+  error: string;
+}
