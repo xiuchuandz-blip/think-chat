@@ -7,6 +7,7 @@ import {
   useListOpenrouterMessages,
   getListOpenrouterConversationsQueryKey,
   getGetOpenrouterConversationQueryKey,
+  getListOpenrouterMessagesQueryKey,
   useGetOpenrouterConversation
 } from "@workspace/api-client-react";
 import { useChatStream } from "@/hooks/useChatStream";
