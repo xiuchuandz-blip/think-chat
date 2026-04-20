@@ -1,5 +1,4 @@
 uploads = []
-outputs = []
 
 [[generated]]
 id = "YWqWmhJeFZ6Zsd5fh5n6j"
@@ -12,3 +11,9 @@ id = "YTzJMSx_c4Me2Q-w97W2d"
 uri = "file://artifacts/ai-chat/src/assets/ink-dark.png"
 type = "image"
 title = "ink dark bg"
+
+[[outputs]]
+id = "Zg6W5mi4xrjyEY-GvXSj0"
+uri = "file://exports/ai-chat-source.tar.gz"
+type = "unspecified"
+title = "AI Chat 项目源代码 (tar.gz)"
