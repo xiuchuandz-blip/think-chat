@@ -3,14 +3,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import { getListOpenrouterMessagesQueryKey, getSendOpenrouterMessageUrl } from "@workspace/api-client-react";
 
 interface UseChatStreamOptions {
-  conversationId: number | null;
   onFinish?: () => void;
   onError?: (error: Error) => void;
 }
 
-export function useChatStream({ conversationId, onFinish, onError }: UseChatStreamOptions) {
+export function useChatStream({ onFinish, onError }: UseChatStreamOptions = {}) {
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamedContent, setStreamedContent] = useState("");
+  const [streamError, setStreamError] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const queryClient = useQueryClient();
 
@@ -23,15 +23,22 @@ export function useChatStream({ conversationId, onFinish, onError }: UseChatStre
   }, []);
 
   const sendMessage = useCallback(
-    async (content: string) => {
+    async (content: string, conversationId: number) => {
       if (!conversationId) return;
 
       stopStream();
       setIsStreaming(true);
       setStreamedContent("");
+      setStreamError(null);
 
       const controller = new AbortController();
       abortControllerRef.current = controller;
+
+      const refreshMessages = () => {
+        queryClient.invalidateQueries({
+          queryKey: getListOpenrouterMessagesQueryKey(conversationId),
+        });
+      };
 
       try {
         const response = await fetch(getSendOpenrouterMessageUrl(conversationId), {
@@ -81,31 +88,34 @@ export function useChatStream({ conversationId, onFinish, onError }: UseChatStre
           }
         }
         
-        // Refresh messages after stream is complete
-        queryClient.invalidateQueries({
-          queryKey: getListOpenrouterMessagesQueryKey(conversationId),
-        });
-        
+        refreshMessages();
         setIsStreaming(false);
         if (onFinish) onFinish();
       } catch (error) {
         if (error instanceof Error && error.name === "AbortError") {
           console.log("Stream aborted");
         } else {
-          setIsStreaming(false);
+          const msg = error instanceof Error ? error.message : "Unknown error";
+          setStreamError(msg);
           if (onError) onError(error as Error);
         }
+        // Always refresh from server so we don't show stale optimistic data
+        refreshMessages();
       } finally {
         setIsStreaming(false);
       }
     },
-    [conversationId, stopStream, queryClient, onFinish, onError]
+    [stopStream, queryClient, onFinish, onError]
   );
+
+  const clearError = useCallback(() => setStreamError(null), []);
 
   return {
     sendMessage,
     isStreaming,
     streamedContent,
+    streamError,
+    clearError,
     stopStream,
   };
 }

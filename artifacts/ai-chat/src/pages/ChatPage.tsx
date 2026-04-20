@@ -75,9 +75,7 @@ export function ChatPage() {
     },
   });
 
-  const { sendMessage, isStreaming, streamedContent } = useChatStream({
-    conversationId: activeConversationId,
-  });
+  const { sendMessage, isStreaming, streamedContent, streamError, clearError } = useChatStream();
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -132,7 +130,7 @@ export function ChatPage() {
       );
     }
 
-    sendMessage(content);
+    sendMessage(content, targetConversationId);
   };
 
   const proseClass = theme === "dark" ? "prose-invert" : "";
@@ -373,6 +371,32 @@ export function ChatPage() {
                       <ReactMarkdown remarkPlugins={[remarkGfm]}>{streamedContent}</ReactMarkdown>
                       <span className="inline-block w-1.5 h-4 ml-1 bg-primary animate-pulse align-middle rounded-sm" />
                     </div>
+                  </div>
+                </div>
+              )}
+
+              {streamError && !isStreaming && (
+                <div className="flex gap-4 justify-start">
+                  <div className="w-8 h-8 rounded-full bg-destructive/10 ring-1 ring-destructive/30 flex items-center justify-center flex-shrink-0">
+                    <Bot className="w-4 h-4 text-destructive" />
+                  </div>
+                  <div className="max-w-[85%] rounded-2xl px-4 py-3 bg-destructive/10 border border-destructive/30 text-foreground shadow-sm">
+                    <div className="text-sm">
+                      <strong className="text-destructive">连接模型失败：</strong>
+                      <span className="ml-1 text-muted-foreground">{streamError}</span>
+                    </div>
+                    <div className="text-xs text-muted-foreground mt-2">
+                      你的消息已保存，可以重新发送一条消息再试。
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="mt-2 h-7 text-xs"
+                      onClick={clearError}
+                      data-testid="button-dismiss-error"
+                    >
+                      关闭
+                    </Button>
                   </div>
                 </div>
               )}
