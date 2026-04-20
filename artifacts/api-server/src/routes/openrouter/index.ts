@@ -28,10 +28,10 @@ router.post("/openrouter/conversations", async (req, res) => {
     res.status(400).json({ error: "Invalid request body" });
     return;
   }
-  const { title, model } = parsed.data;
+  const { title, model, systemPrompt } = parsed.data;
   const [convo] = await db
     .insert(conversations)
-    .values({ title, model })
+    .values({ title, model, systemPrompt: systemPrompt || null })
     .returning();
   res.status(201).json(convo);
 });
@@ -136,10 +136,16 @@ router.post("/openrouter/conversations/:id/messages", async (req, res) => {
     .where(eq(messages.conversationId, id))
     .orderBy(messages.createdAt);
 
-  const chatMessages = history.map((m) => ({
-    role: m.role as "user" | "assistant",
-    content: m.content,
-  }));
+  const chatMessages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [];
+  if (convo.systemPrompt && convo.systemPrompt.trim()) {
+    chatMessages.push({ role: "system", content: convo.systemPrompt });
+  }
+  for (const m of history) {
+    chatMessages.push({
+      role: m.role as "user" | "assistant",
+      content: m.content,
+    });
+  }
 
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache");

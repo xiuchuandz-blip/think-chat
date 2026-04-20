@@ -11,6 +11,7 @@ export interface OpenrouterConversationWithMessages {
   id: number;
   title: string;
   model: string;
+  systemPrompt?: string | null;
   createdAt: Date;
   messages: OpenrouterMessage[];
 }

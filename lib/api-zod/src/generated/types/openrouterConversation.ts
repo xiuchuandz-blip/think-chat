@@ -10,5 +10,6 @@ export interface OpenrouterConversation {
   id: number;
   title: string;
   model: string;
+  systemPrompt?: string | null;
   createdAt: Date;
 }

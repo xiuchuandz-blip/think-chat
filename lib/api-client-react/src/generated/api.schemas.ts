@@ -13,6 +13,7 @@ export interface OpenrouterConversation {
   id: number;
   title: string;
   model: string;
+  systemPrompt?: string | null;
   createdAt: string;
 }
 
@@ -27,6 +28,7 @@ export interface OpenrouterMessage {
 export interface CreateOpenrouterConversationBody {
   title: string;
   model: string;
+  systemPrompt?: string | null;
 }
 
 export interface SendOpenrouterMessageBody {
@@ -37,6 +39,7 @@ export interface OpenrouterConversationWithMessages {
   id: number;
   title: string;
   model: string;
+  systemPrompt?: string | null;
   createdAt: string;
   messages: OpenrouterMessage[];
 }

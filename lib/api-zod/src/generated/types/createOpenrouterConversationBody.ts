@@ -9,4 +9,5 @@
 export interface CreateOpenrouterConversationBody {
   title: string;
   model: string;
+  systemPrompt?: string | null;
 }

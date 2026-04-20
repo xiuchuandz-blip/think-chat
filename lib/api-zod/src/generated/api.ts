@@ -22,6 +22,7 @@ export const ListOpenrouterConversationsResponseItem = zod.object({
   id: zod.number(),
   title: zod.string(),
   model: zod.string(),
+  systemPrompt: zod.string().nullish(),
   createdAt: zod.coerce.date(),
 });
 export const ListOpenrouterConversationsResponse = zod.array(
@@ -34,6 +35,7 @@ export const ListOpenrouterConversationsResponse = zod.array(
 export const CreateOpenrouterConversationBody = zod.object({
   title: zod.string(),
   model: zod.string(),
+  systemPrompt: zod.string().nullish(),
 });
 
 /**
@@ -47,6 +49,7 @@ export const GetOpenrouterConversationResponse = zod.object({
   id: zod.number(),
   title: zod.string(),
   model: zod.string(),
+  systemPrompt: zod.string().nullish(),
   createdAt: zod.coerce.date(),
   messages: zod.array(
     zod.object({

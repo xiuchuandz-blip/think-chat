@@ -1,28 +1,40 @@
 import React, { useState, useEffect, useRef } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { 
-  useListOpenrouterConversations, 
-  useCreateOpenrouterConversation, 
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  useListOpenrouterConversations,
+  useCreateOpenrouterConversation,
   useDeleteOpenrouterConversation,
   useListOpenrouterMessages,
   getListOpenrouterConversationsQueryKey,
-  getGetOpenrouterConversationQueryKey,
   getListOpenrouterMessagesQueryKey,
-  useGetOpenrouterConversation
+  useGetOpenrouterConversation,
 } from "@workspace/api-client-react";
 import { useChatStream } from "@/hooks/useChatStream";
 import { useTheme } from "@/hooks/useTheme";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Plus, MessageSquare, Trash2, Send, Loader2, Bot, User, BrainCircuit, Sun, Moon, Image as ImageIcon, ImageOff } from "lucide-react";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Plus, MessageSquare, Trash2, Send, Loader2, Bot, User, BrainCircuit,
+  Sun, Moon, Image as ImageIcon, ImageOff, Settings2, ChevronDown, ChevronUp,
+} from "lucide-react";
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from "@/components/ui/select";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 const MODELS = [
   { id: "google/gemini-3.1-pro-preview", name: "Gemini 3.1 Pro" },
-  { id: "anthropic/claude-opus-4.6", name: "Claude Opus 4.6" }
+  { id: "anthropic/claude-opus-4.6", name: "Claude Opus 4.6" },
+];
+
+const SYSTEM_PRESETS = [
+  { label: "默认（无设定）", value: "" },
+  { label: "翻译助手", value: "你是一位专业的中英文翻译助手。请直接给出翻译结果，不要添加多余的解释，除非我特别要求。" },
+  { label: "代码审查员", value: "你是一位资深代码审查员。请直接指出代码中的问题、潜在 bug、性能瓶颈和不符合最佳实践之处，给出具体的修改建议，不要客套。" },
+  { label: "写作润色", value: "你是一位中文写作老师。请帮我润色文字，使其更流畅、地道、有感染力，并简要说明你的修改思路。" },
+  { label: "苏格拉底式导师", value: "你是一位苏格拉底式的导师。不要直接给我答案，而是通过提问引导我自己思考、推导出结论。" },
 ];
 
 export function ChatPage() {
@@ -31,23 +43,27 @@ export function ChatPage() {
   const [activeConversationId, setActiveConversationId] = useState<number | null>(null);
   const [input, setInput] = useState("");
   const [selectedModel, setSelectedModel] = useState(MODELS[0].id);
+  const [systemPrompt, setSystemPrompt] = useState("");
+  const [showSystemPrompt, setShowSystemPrompt] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const { data: conversations, isLoading: isLoadingConversations } = useListOpenrouterConversations();
-  const { data: messages, isLoading: isLoadingMessages } = useListOpenrouterMessages(activeConversationId as number, {
-    query: { enabled: !!activeConversationId }
-  });
-  const { data: activeConversation } = useGetOpenrouterConversation(activeConversationId as number, {
-    query: { enabled: !!activeConversationId }
-  });
+  const { data: messages, isLoading: isLoadingMessages } = useListOpenrouterMessages(
+    activeConversationId as number,
+    { query: { enabled: !!activeConversationId } },
+  );
+  const { data: activeConversation } = useGetOpenrouterConversation(
+    activeConversationId as number,
+    { query: { enabled: !!activeConversationId } },
+  );
 
   const createConversation = useCreateOpenrouterConversation({
     mutation: {
       onSuccess: (data) => {
         queryClient.invalidateQueries({ queryKey: getListOpenrouterConversationsQueryKey() });
         setActiveConversationId(data.id);
-      }
-    }
+      },
+    },
   });
 
   const deleteConversation = useDeleteOpenrouterConversation({
@@ -55,8 +71,8 @@ export function ChatPage() {
       onSuccess: () => {
         queryClient.invalidateQueries({ queryKey: getListOpenrouterConversationsQueryKey() });
         setActiveConversationId(null);
-      }
-    }
+      },
+    },
   });
 
   const { sendMessage, isStreaming, streamedContent } = useChatStream({
@@ -69,6 +85,12 @@ export function ChatPage() {
     }
   }, [messages, streamedContent, isStreaming]);
 
+  const handleNewChat = () => {
+    setActiveConversationId(null);
+    setSystemPrompt("");
+    setShowSystemPrompt(false);
+  };
+
   const handleSend = async () => {
     if (!input.trim()) return;
     let targetConversationId = activeConversationId;
@@ -77,7 +99,11 @@ export function ChatPage() {
       const title = input.trim().substring(0, 50);
       try {
         const newConv = await createConversation.mutateAsync({
-          data: { title, model: selectedModel }
+          data: {
+            title,
+            model: selectedModel,
+            systemPrompt: systemPrompt.trim() || null,
+          },
         });
         targetConversationId = newConv.id;
         setActiveConversationId(newConv.id);
@@ -93,21 +119,24 @@ export function ChatPage() {
     if (targetConversationId) {
       queryClient.setQueryData(
         getListOpenrouterMessagesQueryKey(targetConversationId),
-        (old: any) => [...(old || []), { id: Date.now(), conversationId: targetConversationId, role: "user", content, createdAt: new Date().toISOString() }]
+        (old: any) => [
+          ...(old || []),
+          {
+            id: Date.now(),
+            conversationId: targetConversationId,
+            role: "user",
+            content,
+            createdAt: new Date().toISOString(),
+          },
+        ],
       );
     }
 
     sendMessage(content);
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      handleSend();
-    }
-  };
-
   const proseClass = theme === "dark" ? "prose-invert" : "";
+  const activeSystemPrompt = activeConversation?.systemPrompt;
 
   return (
     <div className="ink-bg flex h-screen bg-background text-foreground overflow-hidden font-sans">
@@ -123,7 +152,7 @@ export function ChatPage() {
         <div className="p-4">
           <Button
             className="w-full justify-start shadow-sm"
-            onClick={() => setActiveConversationId(null)}
+            onClick={handleNewChat}
             data-testid="button-new-chat"
             variant={!activeConversationId ? "default" : "outline"}
           >
@@ -134,7 +163,9 @@ export function ChatPage() {
 
         <ScrollArea className="flex-1 px-2">
           {isLoadingConversations ? (
-            <div className="flex justify-center p-4"><Loader2 className="w-4 h-4 animate-spin text-muted-foreground" /></div>
+            <div className="flex justify-center p-4">
+              <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />
+            </div>
           ) : (
             <div className="space-y-1 pb-4">
               {conversations?.map((conv) => (
@@ -170,7 +201,6 @@ export function ChatPage() {
           )}
         </ScrollArea>
 
-        {/* Theme + background controls */}
         <div className="p-3 border-t border-border flex items-center justify-between gap-2">
           <Button
             variant="ghost"
@@ -178,7 +208,6 @@ export function ChatPage() {
             onClick={toggleTheme}
             className="flex-1 justify-start text-xs"
             data-testid="button-toggle-theme"
-            title={theme === "dark" ? "Switch to light" : "Switch to dark"}
           >
             {theme === "dark" ? <Sun className="w-4 h-4 mr-2" /> : <Moon className="w-4 h-4 mr-2" />}
             {theme === "dark" ? "Light" : "Dark"}
@@ -189,7 +218,6 @@ export function ChatPage() {
             onClick={() => setBackground(background === "ink" ? "none" : "ink")}
             className="flex-1 justify-start text-xs"
             data-testid="button-toggle-bg"
-            title={background === "ink" ? "Hide ink background" : "Show ink background"}
           >
             {background === "ink" ? <ImageOff className="w-4 h-4 mr-2" /> : <ImageIcon className="w-4 h-4 mr-2" />}
             {background === "ink" ? "Plain" : "Ink"}
@@ -197,18 +225,26 @@ export function ChatPage() {
         </div>
       </div>
 
-      {/* Main Chat Area */}
+      {/* Main */}
       <div className="flex-1 flex flex-col min-w-0 relative">
-        {/* Header */}
         <header className="h-14 border-b border-border flex items-center justify-between px-6 bg-background/70 backdrop-blur-md z-10">
-          <div className="font-medium text-sm">
+          <div className="font-medium text-sm flex items-center gap-2 min-w-0">
             {activeConversation ? (
-              <div className="flex items-center gap-2">
-                <span className="text-foreground">{activeConversation.title}</span>
-                <span className="px-2 py-0.5 rounded-full bg-secondary text-secondary-foreground text-xs">
-                  {MODELS.find(m => m.id === activeConversation.model)?.name || activeConversation.model}
+              <>
+                <span className="text-foreground truncate">{activeConversation.title}</span>
+                <span className="px-2 py-0.5 rounded-full bg-secondary text-secondary-foreground text-xs flex-shrink-0">
+                  {MODELS.find((m) => m.id === activeConversation.model)?.name || activeConversation.model}
                 </span>
-              </div>
+                {activeSystemPrompt && (
+                  <span
+                    className="px-2 py-0.5 rounded-full bg-primary/10 text-primary text-xs flex items-center gap-1 flex-shrink-0"
+                    title={activeSystemPrompt}
+                  >
+                    <Settings2 className="w-3 h-3" />
+                    角色已设定
+                  </span>
+                )}
+              </>
             ) : (
               <span className="text-muted-foreground">New Conversation</span>
             )}
@@ -222,7 +258,7 @@ export function ChatPage() {
                   <SelectValue placeholder="Select model" />
                 </SelectTrigger>
                 <SelectContent>
-                  {MODELS.map(m => (
+                  {MODELS.map((m) => (
                     <SelectItem key={m.id} value={m.id} data-testid={`option-model-${m.id}`}>
                       {m.name}
                     </SelectItem>
@@ -233,10 +269,9 @@ export function ChatPage() {
           )}
         </header>
 
-        {/* Chat Messages */}
         <div className="flex-1 overflow-y-auto p-6" ref={scrollRef}>
           {!activeConversationId && (
-            <div className="h-full flex flex-col items-center justify-center text-center max-w-md mx-auto space-y-4">
+            <div className="min-h-full flex flex-col items-center justify-center text-center max-w-xl mx-auto space-y-4 py-8">
               <div className="w-20 h-20 rounded-full bg-primary/10 ring-1 ring-primary/20 flex items-center justify-center mb-2 shadow-sm">
                 <BrainCircuit className="w-10 h-10 text-primary" />
               </div>
@@ -244,6 +279,55 @@ export function ChatPage() {
               <p className="text-muted-foreground leading-relaxed">
                 Choose a model and let the conversation flow like ink on paper.
               </p>
+
+              {/* System prompt configurator */}
+              <div className="w-full pt-4">
+                <button
+                  type="button"
+                  onClick={() => setShowSystemPrompt((s) => !s)}
+                  className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1 transition-colors"
+                  data-testid="button-toggle-system-prompt"
+                >
+                  <Settings2 className="w-3.5 h-3.5" />
+                  角色设定（可选）
+                  {showSystemPrompt ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                </button>
+
+                {showSystemPrompt && (
+                  <div className="mt-3 space-y-2 text-left">
+                    <Select
+                      value={
+                        SYSTEM_PRESETS.find((p) => p.value === systemPrompt)?.value ?? "__custom"
+                      }
+                      onValueChange={(v) => {
+                        if (v !== "__custom") setSystemPrompt(v);
+                      }}
+                    >
+                      <SelectTrigger className="w-full h-9 text-xs" data-testid="select-preset">
+                        <SelectValue placeholder="选择预设…" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {SYSTEM_PRESETS.map((p) => (
+                          <SelectItem key={p.label} value={p.value || "__empty"}>
+                            {p.label}
+                          </SelectItem>
+                        ))}
+                        <SelectItem value="__custom">自定义…</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <Textarea
+                      value={systemPrompt}
+                      onChange={(e) => setSystemPrompt(e.target.value)}
+                      placeholder="例如：你是一位资深心理咨询师，用温暖、共情的语气回复…"
+                      className="min-h-[100px] text-sm bg-card/80 border-border resize-y"
+                      data-testid="textarea-system-prompt"
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      此设定将贯穿当前对话的全部消息，新建对话时可重新设定。
+                    </p>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -251,27 +335,27 @@ export function ChatPage() {
             <div className="flex justify-center p-8">
               <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
             </div>
-          ) : (
-            <div className="max-w-3xl mx-auto space-y-6 pb-24">
+          ) : activeConversationId ? (
+            <div className="max-w-3xl mx-auto space-y-6 pb-32">
               {messages?.map((msg) => (
-                <div key={msg.id} className={`flex gap-4 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                  {msg.role === 'assistant' && (
+                <div key={msg.id} className={`flex gap-4 ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
+                  {msg.role === "assistant" && (
                     <div className="w-8 h-8 rounded-full bg-primary/10 ring-1 ring-primary/20 flex items-center justify-center flex-shrink-0">
                       <Bot className="w-4 h-4 text-primary" />
                     </div>
                   )}
-                  <div className={`max-w-[85%] rounded-2xl px-4 py-3 ${
-                    msg.role === 'user'
-                      ? 'bg-primary/10 text-foreground border border-primary/20 shadow-sm'
-                      : 'bg-card/70 backdrop-blur-sm border border-border text-foreground shadow-sm'
-                  }`}>
-                    <div className={`prose ${proseClass} prose-sm max-w-none prose-p:my-2 prose-pre:my-2`}>
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                        {msg.content}
-                      </ReactMarkdown>
+                  <div
+                    className={`max-w-[85%] rounded-2xl px-4 py-3 ${
+                      msg.role === "user"
+                        ? "bg-primary/10 text-foreground border border-primary/20 shadow-sm"
+                        : "bg-card/70 backdrop-blur-sm border border-border text-foreground shadow-sm"
+                    }`}
+                  >
+                    <div className={`prose ${proseClass} prose-sm max-w-none prose-p:my-2 prose-pre:my-2 whitespace-pre-wrap`}>
+                      <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
                     </div>
                   </div>
-                  {msg.role === 'user' && (
+                  {msg.role === "user" && (
                     <div className="w-8 h-8 rounded-full bg-secondary flex items-center justify-center flex-shrink-0">
                       <User className="w-4 h-4 text-muted-foreground" />
                     </div>
@@ -286,9 +370,7 @@ export function ChatPage() {
                   </div>
                   <div className="max-w-[85%] rounded-2xl px-4 py-3 bg-card/70 backdrop-blur-sm border border-border text-foreground shadow-sm">
                     <div className={`prose ${proseClass} prose-sm max-w-none prose-p:my-2 prose-pre:my-2`}>
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                        {streamedContent}
-                      </ReactMarkdown>
+                      <ReactMarkdown remarkPlugins={[remarkGfm]}>{streamedContent}</ReactMarkdown>
                       <span className="inline-block w-1.5 h-4 ml-1 bg-primary animate-pulse align-middle rounded-sm" />
                     </div>
                   </div>
@@ -306,24 +388,24 @@ export function ChatPage() {
                 </div>
               )}
             </div>
-          )}
+          ) : null}
         </div>
 
-        {/* Input Area */}
+        {/* Input */}
         <div className="p-4 bg-background/60 backdrop-blur-md border-t border-border absolute bottom-0 left-0 right-0">
           <div className="max-w-3xl mx-auto relative">
-            <Input
+            <Textarea
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder="Type your message..."
-              className="w-full pr-14 bg-card/80 border-border focus-visible:ring-primary h-12 rounded-xl shadow-sm"
+              placeholder="Type your message... (Enter 换行，点击右侧按钮发送)"
+              className="w-full pr-14 bg-card/80 border-border focus-visible:ring-primary min-h-[52px] max-h-[200px] rounded-xl shadow-sm resize-none py-3"
+              rows={1}
               data-testid="input-message"
               disabled={isStreaming}
             />
             <Button
               size="icon"
-              className="absolute right-1 top-1 h-10 w-10 rounded-lg shadow"
+              className="absolute right-2 bottom-2 h-9 w-9 rounded-lg shadow"
               onClick={handleSend}
               disabled={!input.trim() || isStreaming}
               data-testid="button-send"

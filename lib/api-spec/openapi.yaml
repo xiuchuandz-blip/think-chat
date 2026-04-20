@@ -159,6 +159,9 @@ components:
           type: string
         model:
           type: string
+        systemPrompt:
+          type: string
+          nullable: true
         createdAt:
           type: string
           format: date-time
@@ -194,6 +197,9 @@ components:
           type: string
         model:
           type: string
+        systemPrompt:
+          type: string
+          nullable: true
       required:
         - title
         - model
@@ -213,6 +219,9 @@ components:
           type: string
         model:
           type: string
+        systemPrompt:
+          type: string
+          nullable: true
         createdAt:
           type: string
           format: date-time
