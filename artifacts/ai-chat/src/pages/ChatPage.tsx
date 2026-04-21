@@ -82,7 +82,14 @@ export function ChatPage() {
   const queryClient = useQueryClient();
   const { theme, background, toggleTheme, setBackground } = useTheme();
   const [activeConversationId, setActiveConversationId] = useState<number | null>(null);
-  const [input, setInput] = useState("");
+  const draftKey = (id: number | null) => `chat-draft:${id ?? "new"}`;
+  const [input, setInput] = useState<string>(() => {
+    try {
+      return localStorage.getItem(`chat-draft:new`) || "";
+    } catch {
+      return "";
+    }
+  });
   const [selectedModel, setSelectedModel] = useState(MODELS[0].id);
   const [systemPrompt, setSystemPrompt] = useState("");
   const [showSystemPrompt, setShowSystemPrompt] = useState(false);
@@ -103,6 +110,27 @@ export function ChatPage() {
     content.length > 200 || (content.match(/\n/g) || []).length >= 3;
 
   const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
+
+  // Load draft when switching conversations
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(draftKey(activeConversationId));
+      setInput(saved || "");
+    } catch {
+      setInput("");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeConversationId]);
+
+  // Persist input to localStorage as user types
+  useEffect(() => {
+    try {
+      const key = draftKey(activeConversationId);
+      if (input) localStorage.setItem(key, input);
+      else localStorage.removeItem(key);
+    } catch {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [input, activeConversationId]);
 
   const { data: conversations, isLoading: isLoadingConversations } = useListOpenrouterConversations();
   const { data: messages, isLoading: isLoadingMessages } = useListOpenrouterMessages(
@@ -170,6 +198,10 @@ export function ChatPage() {
 
     const content = input;
     setInput("");
+    try {
+      localStorage.removeItem(draftKey(null));
+      if (targetConversationId) localStorage.removeItem(draftKey(targetConversationId));
+    } catch {}
 
     if (targetConversationId) {
       queryClient.setQueryData(
