@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/select";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { MessageOutline } from "@/components/MessageOutline";
 
 const MODELS = [
   { id: "google/gemini-3.1-pro-preview", name: "Gemini 3.1 Pro" },
@@ -46,6 +47,7 @@ export function ChatPage() {
   const [systemPrompt, setSystemPrompt] = useState("");
   const [showSystemPrompt, setShowSystemPrompt] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
 
   const { data: conversations, isLoading: isLoadingConversations } = useListOpenrouterConversations();
   const { data: messages, isLoading: isLoadingMessages } = useListOpenrouterMessages(
@@ -267,7 +269,13 @@ export function ChatPage() {
           )}
         </header>
 
-        <div className="flex-1 overflow-y-auto p-6" ref={scrollRef}>
+        <div
+          className="flex-1 overflow-y-auto p-6"
+          ref={(el) => {
+            scrollRef.current = el;
+            setScrollEl(el);
+          }}
+        >
           {!activeConversationId && (
             <div className="min-h-full flex flex-col items-center justify-center text-center max-w-xl mx-auto space-y-4 py-8">
               <div className="w-20 h-20 rounded-full bg-primary/10 ring-1 ring-primary/20 flex items-center justify-center mb-2 shadow-sm">
@@ -336,7 +344,11 @@ export function ChatPage() {
           ) : activeConversationId ? (
             <div className="max-w-5xl mx-auto space-y-6 pb-40">
               {messages?.map((msg) => (
-                <div key={msg.id} className={`flex gap-4 ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
+                <div
+                  key={msg.id}
+                  data-msg-id={msg.id}
+                  className={`flex gap-4 scroll-mt-4 ${msg.role === "user" ? "justify-end" : "justify-start"}`}
+                >
                   {msg.role === "assistant" && (
                     <div className="w-8 h-8 rounded-full bg-primary/10 ring-1 ring-primary/20 flex items-center justify-center flex-shrink-0">
                       <Bot className="w-4 h-4 text-primary" />
@@ -438,6 +450,13 @@ export function ChatPage() {
             </Button>
           </div>
         </div>
+
+        {activeConversationId && messages && messages.length > 0 && (
+          <MessageOutline
+            messages={messages.map((m) => ({ id: m.id, role: m.role, content: m.content }))}
+            scrollContainer={scrollEl}
+          />
+        )}
       </div>
     </div>
   );
