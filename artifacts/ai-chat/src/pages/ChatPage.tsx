@@ -334,7 +334,7 @@ export function ChatPage() {
               <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
             </div>
           ) : activeConversationId ? (
-            <div className="max-w-3xl mx-auto space-y-6 pb-40">
+            <div className="max-w-5xl mx-auto space-y-6 pb-40">
               {messages?.map((msg) => (
                 <div key={msg.id} className={`flex gap-4 ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
                   {msg.role === "assistant" && (
@@ -417,7 +417,7 @@ export function ChatPage() {
 
         {/* Input */}
         <div className="p-4 bg-background/60 backdrop-blur-md border-t border-border absolute bottom-0 left-0 right-0">
-          <div className="max-w-3xl mx-auto relative">
+          <div className="max-w-5xl mx-auto relative">
             <Textarea
               value={input}
               onChange={(e) => setInput(e.target.value)}
