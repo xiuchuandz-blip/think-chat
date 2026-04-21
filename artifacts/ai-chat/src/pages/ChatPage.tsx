@@ -17,6 +17,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Plus, MessageSquare, Trash2, Send, Loader2, Bot, User, BrainCircuit,
   Sun, Moon, Image as ImageIcon, ImageOff, Settings2, ChevronDown, ChevronUp,
+  ChevronsDownUp, ChevronsUpDown,
 } from "lucide-react";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -48,6 +49,19 @@ export function ChatPage() {
   const [showSystemPrompt, setShowSystemPrompt] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  const [collapsedMsgs, setCollapsedMsgs] = useState<Set<number>>(new Set());
+
+  const toggleCollapse = (id: number) => {
+    setCollapsedMsgs((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const isLongMessage = (content: string) =>
+    content.length > 200 || (content.match(/\n/g) || []).length >= 3;
 
   const { data: conversations, isLoading: isLoadingConversations } = useListOpenrouterConversations();
   const { data: messages, isLoading: isLoadingMessages } = useListOpenrouterMessages(
@@ -343,35 +357,77 @@ export function ChatPage() {
             </div>
           ) : activeConversationId ? (
             <div className="max-w-5xl mx-auto space-y-6 pb-40">
-              {messages?.map((msg) => (
-                <div
-                  key={msg.id}
-                  data-msg-id={msg.id}
-                  className={`flex gap-4 scroll-mt-4 ${msg.role === "user" ? "justify-end" : "justify-start"}`}
-                >
-                  {msg.role === "assistant" && (
-                    <div className="w-8 h-8 rounded-full bg-primary/10 ring-1 ring-primary/20 flex items-center justify-center flex-shrink-0">
-                      <Bot className="w-4 h-4 text-primary" />
-                    </div>
-                  )}
+              {messages?.map((msg) => {
+                const isUser = msg.role === "user";
+                const canCollapse = isLongMessage(msg.content);
+                const isCollapsed = canCollapse && collapsedMsgs.has(msg.id);
+                return (
                   <div
-                    className={`max-w-[85%] min-w-0 rounded-2xl px-4 py-3 ${
-                      msg.role === "user"
-                        ? "bg-primary/10 text-foreground border border-primary/20 shadow-sm"
-                        : "bg-card/70 backdrop-blur-sm border border-border text-foreground shadow-sm"
-                    }`}
+                    key={msg.id}
+                    data-msg-id={msg.id}
+                    className={`flex gap-4 scroll-mt-4 ${isUser ? "justify-end" : "justify-start"}`}
                   >
-                    <div className={`chat-md prose ${proseClass} prose-sm max-w-none`}>
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
+                    {!isUser && (
+                      <div className="w-8 h-8 rounded-full bg-primary/10 ring-1 ring-primary/20 flex items-center justify-center flex-shrink-0">
+                        <Bot className="w-4 h-4 text-primary" />
+                      </div>
+                    )}
+                    <div
+                      className={`max-w-[85%] min-w-0 rounded-2xl px-4 py-3 group/bubble ${
+                        isUser
+                          ? "bg-primary/10 text-foreground border border-primary/20 shadow-sm"
+                          : "bg-card/70 backdrop-blur-sm border border-border text-foreground shadow-sm"
+                      }`}
+                    >
+                      <div className="relative">
+                        <div
+                          className={`chat-md prose ${proseClass} prose-sm max-w-none ${
+                            isCollapsed ? "max-h-[5rem] overflow-hidden" : ""
+                          }`}
+                        >
+                          <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
+                        </div>
+                        {isCollapsed && (
+                          <div
+                            className="absolute inset-x-0 bottom-0 h-10 pointer-events-none rounded-b"
+                            style={{
+                              background: isUser
+                                ? "linear-gradient(to top, hsl(var(--primary) / 0.18), transparent)"
+                                : "linear-gradient(to top, hsl(var(--card) / 0.9), transparent)",
+                            }}
+                          />
+                        )}
+                      </div>
+                      {canCollapse && (
+                        <button
+                          type="button"
+                          onClick={() => toggleCollapse(msg.id)}
+                          data-testid={`button-collapse-${msg.id}`}
+                          className="mt-2 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
+                          title={isCollapsed ? "展开全部内容" : "折叠为 3 行"}
+                        >
+                          {isCollapsed ? (
+                            <>
+                              <ChevronsUpDown className="w-3 h-3" />
+                              展开全文
+                            </>
+                          ) : (
+                            <>
+                              <ChevronsDownUp className="w-3 h-3" />
+                              折叠
+                            </>
+                          )}
+                        </button>
+                      )}
                     </div>
+                    {isUser && (
+                      <div className="w-8 h-8 rounded-full bg-secondary flex items-center justify-center flex-shrink-0">
+                        <User className="w-4 h-4 text-muted-foreground" />
+                      </div>
+                    )}
                   </div>
-                  {msg.role === "user" && (
-                    <div className="w-8 h-8 rounded-full bg-secondary flex items-center justify-center flex-shrink-0">
-                      <User className="w-4 h-4 text-muted-foreground" />
-                    </div>
-                  )}
-                </div>
-              ))}
+                );
+              })}
 
               {isStreaming && streamedContent && (
                 <div className="flex gap-4 justify-start">
