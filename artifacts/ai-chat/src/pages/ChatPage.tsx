@@ -334,7 +334,7 @@ export function ChatPage() {
               <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
             </div>
           ) : activeConversationId ? (
-            <div className="max-w-3xl mx-auto space-y-6 pb-32">
+            <div className="max-w-3xl mx-auto space-y-6 pb-40">
               {messages?.map((msg) => (
                 <div key={msg.id} className={`flex gap-4 ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
                   {msg.role === "assistant" && (
@@ -343,13 +343,13 @@ export function ChatPage() {
                     </div>
                   )}
                   <div
-                    className={`max-w-[85%] rounded-2xl px-4 py-3 ${
+                    className={`max-w-[85%] min-w-0 rounded-2xl px-4 py-3 ${
                       msg.role === "user"
                         ? "bg-primary/10 text-foreground border border-primary/20 shadow-sm"
                         : "bg-card/70 backdrop-blur-sm border border-border text-foreground shadow-sm"
                     }`}
                   >
-                    <div className={`prose ${proseClass} prose-sm max-w-none prose-p:my-2 prose-pre:my-2 whitespace-pre-wrap`}>
+                    <div className={`chat-md prose ${proseClass} prose-sm max-w-none`}>
                       <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
                     </div>
                   </div>
@@ -366,8 +366,8 @@ export function ChatPage() {
                   <div className="w-8 h-8 rounded-full bg-primary/10 ring-1 ring-primary/20 flex items-center justify-center flex-shrink-0">
                     <Bot className="w-4 h-4 text-primary" />
                   </div>
-                  <div className="max-w-[85%] rounded-2xl px-4 py-3 bg-card/70 backdrop-blur-sm border border-border text-foreground shadow-sm">
-                    <div className={`prose ${proseClass} prose-sm max-w-none prose-p:my-2 prose-pre:my-2`}>
+                  <div className="max-w-[85%] min-w-0 rounded-2xl px-4 py-3 bg-card/70 backdrop-blur-sm border border-border text-foreground shadow-sm">
+                    <div className={`chat-md prose ${proseClass} prose-sm max-w-none`}>
                       <ReactMarkdown remarkPlugins={[remarkGfm]}>{streamedContent}</ReactMarkdown>
                       <span className="inline-block w-1.5 h-4 ml-1 bg-primary animate-pulse align-middle rounded-sm" />
                     </div>
@@ -421,15 +421,15 @@ export function ChatPage() {
             <Textarea
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Type your message... (Enter 换行，点击右侧按钮发送)"
-              className="w-full pr-14 bg-card/80 border-border focus-visible:ring-primary min-h-[52px] max-h-[200px] rounded-xl shadow-sm resize-none py-3"
-              rows={1}
+              placeholder="Type your message... (Enter 换行，点击右侧按钮发送，可拖拽右下角调整大小)"
+              className="w-full pr-14 bg-card/80 border-border focus-visible:ring-primary min-h-[80px] max-h-[60vh] rounded-xl shadow-sm resize-y py-3 leading-relaxed"
+              rows={3}
               data-testid="input-message"
               disabled={isStreaming}
             />
             <Button
               size="icon"
-              className="absolute right-2 bottom-2 h-9 w-9 rounded-lg shadow"
+              className="absolute right-2 bottom-3 h-9 w-9 rounded-lg shadow"
               onClick={handleSend}
               disabled={!input.trim() || isStreaming}
               data-testid="button-send"
