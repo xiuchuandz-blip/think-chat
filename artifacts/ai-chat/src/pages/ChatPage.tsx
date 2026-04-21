@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useListOpenrouterConversations,
@@ -25,11 +25,50 @@ import {
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { MessageOutline } from "@/components/MessageOutline";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 
 const MODELS = [
-  { id: "google/gemini-3.1-pro-preview", name: "Gemini 3.1 Pro" },
-  { id: "anthropic/claude-opus-4.6", name: "Claude Opus 4.6" },
+  { id: "google/gemini-3.1-pro-preview", name: "Gemini 3.1 Pro", contextWindow: 1_000_000 },
+  { id: "anthropic/claude-opus-4.6", name: "Claude Opus 4.6", contextWindow: 200_000 },
 ];
+
+const DEFAULT_CONTEXT = 200_000;
+
+function estimateTokens(text: string): number {
+  if (!text) return 0;
+  let cjk = 0;
+  let other = 0;
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (
+      (code >= 0x4e00 && code <= 0x9fff) ||
+      (code >= 0x3400 && code <= 0x4dbf) ||
+      (code >= 0x3040 && code <= 0x30ff) ||
+      (code >= 0xac00 && code <= 0xd7af)
+    ) {
+      cjk += 1;
+    } else {
+      other += 1;
+    }
+  }
+  return Math.ceil(cjk * 1.7 + other / 4);
+}
+
+function formatTokens(n: number): string {
+  if (n < 1000) return `${n}`;
+  if (n < 10_000) return `${(n / 1000).toFixed(2)}k`;
+  if (n < 1_000_000) return `${(n / 1000).toFixed(1)}k`;
+  return `${(n / 1_000_000).toFixed(2)}M`;
+}
 
 const SYSTEM_PRESETS = [
   { label: "默认（无设定）", value: "" },
@@ -62,6 +101,8 @@ export function ChatPage() {
 
   const isLongMessage = (content: string) =>
     content.length > 200 || (content.match(/\n/g) || []).length >= 3;
+
+  const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
 
   const { data: conversations, isLoading: isLoadingConversations } = useListOpenrouterConversations();
   const { data: messages, isLoading: isLoadingMessages } = useListOpenrouterMessages(
@@ -152,6 +193,27 @@ export function ChatPage() {
   const proseClass = theme === "dark" ? "prose-invert" : "";
   const activeSystemPrompt = activeConversation?.systemPrompt;
 
+  const activeModel = useMemo(
+    () => MODELS.find((m) => m.id === (activeConversation?.model || selectedModel)),
+    [activeConversation?.model, selectedModel],
+  );
+
+  const totalTokens = useMemo(() => {
+    if (!messages) return 0;
+    let total = estimateTokens(activeSystemPrompt || "");
+    for (const m of messages) total += estimateTokens(m.content);
+    return total;
+  }, [messages, activeSystemPrompt]);
+
+  const contextLimit = activeModel?.contextWindow ?? DEFAULT_CONTEXT;
+  const tokenRatio = totalTokens / contextLimit;
+  const tokenColor =
+    tokenRatio >= 0.8
+      ? "bg-destructive/15 text-destructive border-destructive/30"
+      : tokenRatio >= 0.5
+        ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30"
+        : "bg-muted/60 text-muted-foreground border-border";
+
   return (
     <div className="ink-bg flex h-screen bg-background text-foreground overflow-hidden font-sans">
       {/* Sidebar */}
@@ -200,14 +262,15 @@ export function ChatPage() {
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="opacity-0 group-hover:opacity-100 h-6 w-6"
+                    className="opacity-50 hover:opacity-100 hover:bg-destructive/10 h-6 w-6 flex-shrink-0"
                     onClick={(e) => {
                       e.stopPropagation();
-                      deleteConversation.mutate({ id: conv.id });
+                      setPendingDeleteId(conv.id);
                     }}
                     data-testid={`button-delete-conv-${conv.id}`}
+                    title="删除该对话"
                   >
-                    <Trash2 className="w-3 h-3 text-muted-foreground hover:text-destructive" />
+                    <Trash2 className="w-3.5 h-3.5 text-muted-foreground hover:text-destructive" />
                   </Button>
                 </div>
               ))}
@@ -264,23 +327,36 @@ export function ChatPage() {
             )}
           </div>
 
-          {!activeConversation && (
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-muted-foreground">Model</span>
-              <Select value={selectedModel} onValueChange={setSelectedModel}>
-                <SelectTrigger className="w-[180px] h-8 text-xs" data-testid="select-model">
-                  <SelectValue placeholder="Select model" />
-                </SelectTrigger>
-                <SelectContent>
-                  {MODELS.map((m) => (
-                    <SelectItem key={m.id} value={m.id} data-testid={`option-model-${m.id}`}>
-                      {m.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
+          <div className="flex items-center gap-3">
+            {activeConversation && messages && messages.length > 0 && (
+              <span
+                className={`px-2.5 py-1 rounded-full text-xs font-mono border flex items-center gap-1.5 ${tokenColor}`}
+                title={`大致 token 数（含系统设定）：${totalTokens.toLocaleString()} / 上下文窗口 ${contextLimit.toLocaleString()}\n约 ${(tokenRatio * 100).toFixed(1)}% 已使用`}
+                data-testid="badge-token-count"
+              >
+                <span className="opacity-70">≈</span>
+                <span className="font-semibold">{formatTokens(totalTokens)}</span>
+                <span className="opacity-60">/ {formatTokens(contextLimit)}</span>
+              </span>
+            )}
+            {!activeConversation && (
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-muted-foreground">Model</span>
+                <Select value={selectedModel} onValueChange={setSelectedModel}>
+                  <SelectTrigger className="w-[180px] h-8 text-xs" data-testid="select-model">
+                    <SelectValue placeholder="Select model" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {MODELS.map((m) => (
+                      <SelectItem key={m.id} value={m.id} data-testid={`option-model-${m.id}`}>
+                        {m.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+          </div>
         </header>
 
         <div
@@ -514,6 +590,44 @@ export function ChatPage() {
           />
         )}
       </div>
+
+      <AlertDialog
+        open={pendingDeleteId !== null}
+        onOpenChange={(open) => !open && setPendingDeleteId(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>删除该对话？</AlertDialogTitle>
+            <AlertDialogDescription>
+              {(() => {
+                const target = conversations?.find((c) => c.id === pendingDeleteId);
+                return (
+                  <>
+                    确定要删除「<span className="font-medium text-foreground">{target?.title || "New Chat"}</span>」吗？
+                    <br />
+                    所有相关消息将被永久移除，此操作无法撤销。
+                  </>
+                );
+              })()}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel data-testid="button-cancel-delete">取消</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              data-testid="button-confirm-delete"
+              onClick={() => {
+                if (pendingDeleteId !== null) {
+                  deleteConversation.mutate({ id: pendingDeleteId });
+                  setPendingDeleteId(null);
+                }
+              }}
+            >
+              删除
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
