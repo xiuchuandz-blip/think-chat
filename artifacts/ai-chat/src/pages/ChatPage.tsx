@@ -17,7 +17,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Plus, MessageSquare, Trash2, Send, Loader2, Bot, User, BrainCircuit,
   Sun, Moon, Image as ImageIcon, ImageOff, Settings2, ChevronDown, ChevronUp,
-  ChevronsDownUp, ChevronsUpDown,
+  ChevronsDownUp, ChevronsUpDown, Code2, Type as TypeIcon,
 } from "lucide-react";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -110,6 +110,71 @@ export function ChatPage() {
     content.length > 200 || (content.match(/\n/g) || []).length >= 3;
 
   const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
+
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const [inputMono, setInputMono] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("input-mono") === "1";
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("input-mono", inputMono ? "1" : "0");
+    } catch {}
+  }, [inputMono]);
+
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Tab") {
+      e.preventDefault();
+      const ta = e.currentTarget;
+      const start = ta.selectionStart;
+      const end = ta.selectionEnd;
+      const value = ta.value;
+      const indent = "  ";
+
+      if (e.shiftKey) {
+        const lineStart = value.lastIndexOf("\n", start - 1) + 1;
+        const before = value.slice(0, lineStart);
+        const lineRest = value.slice(lineStart);
+        if (lineRest.startsWith(indent)) {
+          const next = before + lineRest.slice(indent.length);
+          setInput(next);
+          requestAnimationFrame(() => {
+            ta.selectionStart = Math.max(lineStart, start - indent.length);
+            ta.selectionEnd = Math.max(lineStart, end - indent.length);
+          });
+        } else if (lineRest.startsWith("\t")) {
+          const next = before + lineRest.slice(1);
+          setInput(next);
+          requestAnimationFrame(() => {
+            ta.selectionStart = Math.max(lineStart, start - 1);
+            ta.selectionEnd = Math.max(lineStart, end - 1);
+          });
+        }
+      } else {
+        if (start !== end) {
+          const lineStart = value.lastIndexOf("\n", start - 1) + 1;
+          const block = value.slice(lineStart, end);
+          const indented = block.replace(/^/gm, indent);
+          const next = value.slice(0, lineStart) + indented + value.slice(end);
+          setInput(next);
+          requestAnimationFrame(() => {
+            ta.selectionStart = start + indent.length;
+            ta.selectionEnd = end + indent.length * (block.split("\n").length);
+          });
+        } else {
+          const next = value.slice(0, start) + indent + value.slice(end);
+          setInput(next);
+          requestAnimationFrame(() => {
+            ta.selectionStart = ta.selectionEnd = start + indent.length;
+          });
+        }
+      }
+    }
+  };
 
   // Load draft when switching conversations
   useEffect(() => {
@@ -595,14 +660,46 @@ export function ChatPage() {
         <div className="p-4 bg-background/60 backdrop-blur-md border-t border-border absolute bottom-0 left-0 right-0">
           <div className="max-w-5xl mx-auto relative">
             <Textarea
+              ref={inputRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Type your message... (Enter 换行，点击右侧按钮发送，可拖拽右下角调整大小)"
-              className="w-full pr-14 bg-card/80 border-border focus-visible:ring-primary min-h-[80px] max-h-[60vh] rounded-xl shadow-sm resize-y py-3 leading-relaxed"
+              onKeyDown={handleInputKeyDown}
+              placeholder="Type your message... (Enter 换行 · Tab 缩进 · 点右侧按钮发送)"
+              className={`w-full pr-14 pl-3 pb-9 bg-card/80 border-border focus-visible:ring-primary min-h-[80px] max-h-[60vh] rounded-xl shadow-sm resize-y py-3 leading-relaxed ${
+                inputMono
+                  ? "font-mono text-[13px]"
+                  : "text-sm"
+              }`}
+              style={{ tabSize: 2, MozTabSize: 2 } as React.CSSProperties}
+              spellCheck={!inputMono}
+              autoCapitalize={inputMono ? "off" : undefined}
+              autoCorrect={inputMono ? "off" : undefined}
               rows={3}
               data-testid="input-message"
               disabled={isStreaming}
             />
+            <button
+              type="button"
+              onClick={() => setInputMono((v) => !v)}
+              title={inputMono ? "切换为常规字体（适合中文聊天）" : "切换为等宽字体（适合粘贴代码）"}
+              data-testid="button-toggle-mono"
+              className="absolute left-2 bottom-2 h-7 px-2 rounded-md text-[11px] flex items-center gap-1 text-muted-foreground hover:text-foreground hover:bg-muted/70 transition-colors"
+            >
+              {inputMono ? (
+                <>
+                  <Code2 className="w-3 h-3" /> 等宽
+                </>
+              ) : (
+                <>
+                  <TypeIcon className="w-3 h-3" /> 常规
+                </>
+              )}
+            </button>
+            {input.length > 0 && (
+              <span className="absolute left-[5.5rem] bottom-2.5 text-[10px] text-muted-foreground/70 pointer-events-none select-none">
+                {input.length} 字 · ≈{formatTokens(estimateTokens(input))} tokens
+              </span>
+            )}
             <Button
               size="icon"
               className="absolute right-2 bottom-3 h-9 w-9 rounded-lg shadow"
