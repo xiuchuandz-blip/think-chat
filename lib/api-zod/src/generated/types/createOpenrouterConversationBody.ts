@@ -5,9 +5,12 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { CreateOpenrouterConversationBodyMode } from "./createOpenrouterConversationBodyMode";
 
 export interface CreateOpenrouterConversationBody {
   title: string;
   model: string;
+  secondaryModel?: string | null;
+  mode?: CreateOpenrouterConversationBodyMode;
   systemPrompt?: string | null;
 }

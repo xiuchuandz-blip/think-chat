@@ -5,11 +5,14 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { OpenrouterConversationMode } from "./openrouterConversationMode";
 
 export interface OpenrouterConversation {
   id: number;
   title: string;
   model: string;
+  secondaryModel?: string | null;
+  mode: OpenrouterConversationMode;
   systemPrompt?: string | null;
   createdAt: Date;
 }

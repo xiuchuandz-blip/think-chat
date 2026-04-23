@@ -11,5 +11,7 @@ export interface OpenrouterMessage {
   conversationId: number;
   role: string;
   content: string;
+  model?: string | null;
+  hidden: boolean;
   createdAt: Date;
 }

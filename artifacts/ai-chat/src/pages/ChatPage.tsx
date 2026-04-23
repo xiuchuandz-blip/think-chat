@@ -17,8 +17,10 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Plus, MessageSquare, Trash2, Send, Loader2, Bot, User, BrainCircuit,
   Sun, Moon, Image as ImageIcon, ImageOff, Settings2, ChevronDown, ChevronUp,
-  ChevronsDownUp, ChevronsUpDown, Code2, Type as TypeIcon,
+  ChevronsDownUp, ChevronsUpDown, Code2, Type as TypeIcon, Eye, EyeOff, Users,
+  Sparkles,
 } from "lucide-react";
+import { useUpdateOpenrouterMessage } from "@workspace/api-client-react";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
@@ -37,11 +39,48 @@ import {
 } from "@/components/ui/alert-dialog";
 
 const MODELS = [
-  { id: "google/gemini-3.1-pro-preview", name: "Gemini 3.1 Pro", contextWindow: 1_000_000 },
-  { id: "anthropic/claude-opus-4.6", name: "Claude Opus 4.6", contextWindow: 200_000 },
+  { id: "google/gemini-3.1-pro-preview", name: "Gemini 3.1 Pro", short: "Gemini", contextWindow: 1_000_000 },
+  { id: "anthropic/claude-opus-4.6", name: "Claude Opus 4.6", short: "Claude", contextWindow: 200_000 },
 ];
 
+const GEMINI_ID = "google/gemini-3.1-pro-preview";
+const CLAUDE_ID = "anthropic/claude-opus-4.6";
+
 const DEFAULT_CONTEXT = 200_000;
+
+function getModelMeta(id: string | null | undefined) {
+  return MODELS.find((m) => m.id === id);
+}
+
+function modelTone(id: string | null | undefined): {
+  ring: string;
+  bg: string;
+  text: string;
+  badge: string;
+} {
+  if (id === CLAUDE_ID) {
+    return {
+      ring: "ring-amber-500/30",
+      bg: "bg-amber-500/10",
+      text: "text-amber-700 dark:text-amber-400",
+      badge: "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30",
+    };
+  }
+  if (id === GEMINI_ID) {
+    return {
+      ring: "ring-sky-500/30",
+      bg: "bg-sky-500/10",
+      text: "text-sky-700 dark:text-sky-400",
+      badge: "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30",
+    };
+  }
+  return {
+    ring: "ring-primary/20",
+    bg: "bg-primary/10",
+    text: "text-primary",
+    badge: "bg-secondary text-secondary-foreground border-border",
+  };
+}
 
 function estimateTokens(text: string): number {
   if (!text) return 0;
@@ -91,6 +130,7 @@ export function ChatPage() {
     }
   });
   const [selectedModel, setSelectedModel] = useState(MODELS[0].id);
+  const [conversationMode, setConversationMode] = useState<"single" | "roundtable">("single");
   const [systemPrompt, setSystemPrompt] = useState("");
   const [showSystemPrompt, setShowSystemPrompt] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -225,7 +265,23 @@ export function ChatPage() {
     },
   });
 
-  const { sendMessage, isStreaming, streamedContent, streamError, clearError } = useChatStream();
+  const { sendMessage, isStreaming, streamedContent, streamingModel, streamError, clearError } = useChatStream();
+
+  const updateMessage = useUpdateOpenrouterMessage({
+    mutation: {
+      onSuccess: () => {
+        if (activeConversationId) {
+          queryClient.invalidateQueries({
+            queryKey: getListOpenrouterMessagesQueryKey(activeConversationId),
+          });
+        }
+      },
+    },
+  });
+
+  const toggleHidden = (msgId: number, currentHidden: boolean) => {
+    updateMessage.mutate({ messageId: msgId, data: { hidden: !currentHidden } });
+  };
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -237,19 +293,28 @@ export function ChatPage() {
     setActiveConversationId(null);
     setSystemPrompt("");
     setShowSystemPrompt(false);
+    setConversationMode("single");
   };
 
-  const handleSend = async () => {
-    if (!input.trim()) return;
+  // Unified send. In roundtable, targetModel decides who replies.
+  // Empty content lets the user "pass the turn" without typing.
+  const handleSendAs = async (targetModel?: string) => {
+    const trimmed = input.trim();
     let targetConversationId = activeConversationId;
 
+    // Need either input OR an existing conversation (for "pass turn" cases)
+    if (!targetConversationId && !trimmed) return;
+
     if (!targetConversationId) {
-      const title = input.trim().substring(0, 50);
+      const title = trimmed.substring(0, 50);
       try {
+        const isRoundtable = conversationMode === "roundtable";
         const newConv = await createConversation.mutateAsync({
           data: {
             title,
-            model: selectedModel,
+            model: isRoundtable ? GEMINI_ID : selectedModel,
+            secondaryModel: isRoundtable ? CLAUDE_ID : null,
+            mode: conversationMode,
             systemPrompt: systemPrompt.trim() || null,
           },
         });
@@ -268,7 +333,7 @@ export function ChatPage() {
       if (targetConversationId) localStorage.removeItem(draftKey(targetConversationId));
     } catch {}
 
-    if (targetConversationId) {
+    if (targetConversationId && content.trim()) {
       queryClient.setQueryData(
         getListOpenrouterMessagesQueryKey(targetConversationId),
         (old: any) => [
@@ -278,38 +343,55 @@ export function ChatPage() {
             conversationId: targetConversationId,
             role: "user",
             content,
+            hidden: false,
             createdAt: new Date().toISOString(),
           },
         ],
       );
     }
 
-    sendMessage(content, targetConversationId);
+    sendMessage(content, targetConversationId, targetModel ? { targetModel } : undefined);
   };
+
+  const handleSend = () => handleSendAs();
 
   const proseClass = theme === "dark" ? "prose-invert" : "";
   const activeSystemPrompt = activeConversation?.systemPrompt;
 
-  const activeModel = useMemo(
-    () => MODELS.find((m) => m.id === (activeConversation?.model || selectedModel)),
-    [activeConversation?.model, selectedModel],
+  const isRoundtable = activeConversation?.mode === "roundtable";
+  const primaryModel = activeConversation?.model || selectedModel;
+  const secondaryModel = activeConversation?.secondaryModel || null;
+
+  const activeModel = useMemo(() => getModelMeta(primaryModel), [primaryModel]);
+  const activeSecondaryModel = useMemo(
+    () => (secondaryModel ? getModelMeta(secondaryModel) : null),
+    [secondaryModel],
   );
 
+  // Token totals only count visible (non-hidden) messages
   const totalTokens = useMemo(() => {
     if (!messages) return 0;
     let total = estimateTokens(activeSystemPrompt || "");
-    for (const m of messages) total += estimateTokens(m.content);
+    for (const m of messages) {
+      if (m.hidden) continue;
+      total += estimateTokens(m.content);
+    }
     return total;
   }, [messages, activeSystemPrompt]);
 
-  const contextLimit = activeModel?.contextWindow ?? DEFAULT_CONTEXT;
-  const tokenRatio = totalTokens / contextLimit;
-  const tokenColor =
-    tokenRatio >= 0.8
+  const ratioColor = (r: number) =>
+    r >= 0.8
       ? "bg-destructive/15 text-destructive border-destructive/30"
-      : tokenRatio >= 0.5
+      : r >= 0.5
         ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30"
         : "bg-muted/60 text-muted-foreground border-border";
+
+  const contextLimit = activeModel?.contextWindow ?? DEFAULT_CONTEXT;
+  const tokenRatio = totalTokens / contextLimit;
+  const tokenColor = ratioColor(tokenRatio);
+  const secondaryContextLimit = activeSecondaryModel?.contextWindow ?? DEFAULT_CONTEXT;
+  const secondaryRatio = totalTokens / secondaryContextLimit;
+  const secondaryTokenColor = ratioColor(secondaryRatio);
 
   return (
     <div className="ink-bg flex h-screen bg-background text-foreground overflow-hidden font-sans">
@@ -406,9 +488,19 @@ export function ChatPage() {
             {activeConversation ? (
               <>
                 <span className="text-foreground truncate">{activeConversation.title}</span>
-                <span className="px-2 py-0.5 rounded-full bg-secondary text-secondary-foreground text-xs flex-shrink-0">
-                  {MODELS.find((m) => m.id === activeConversation.model)?.name || activeConversation.model}
-                </span>
+                {isRoundtable ? (
+                  <span className="px-2 py-0.5 rounded-full bg-gradient-to-r from-sky-500/15 to-amber-500/15 border border-border text-xs flex items-center gap-1 flex-shrink-0">
+                    <Users className="w-3 h-3" />
+                    圆桌：
+                    <span className="font-semibold text-sky-700 dark:text-sky-400">{getModelMeta(primaryModel)?.short}</span>
+                    <span className="opacity-50">×</span>
+                    <span className="font-semibold text-amber-700 dark:text-amber-400">{getModelMeta(secondaryModel)?.short}</span>
+                  </span>
+                ) : (
+                  <span className="px-2 py-0.5 rounded-full bg-secondary text-secondary-foreground text-xs flex-shrink-0">
+                    {getModelMeta(activeConversation.model)?.name || activeConversation.model}
+                  </span>
+                )}
                 {activeSystemPrompt && (
                   <span
                     className="px-2 py-0.5 rounded-full bg-primary/10 text-primary text-xs flex items-center gap-1 flex-shrink-0"
@@ -424,33 +516,62 @@ export function ChatPage() {
             )}
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
             {activeConversation && messages && messages.length > 0 && (
-              <span
-                className={`px-2.5 py-1 rounded-full text-xs font-mono border flex items-center gap-1.5 ${tokenColor}`}
-                title={`大致 token 数（含系统设定）：${totalTokens.toLocaleString()} / 上下文窗口 ${contextLimit.toLocaleString()}\n约 ${(tokenRatio * 100).toFixed(1)}% 已使用`}
-                data-testid="badge-token-count"
-              >
-                <span className="opacity-70">≈</span>
-                <span className="font-semibold">{formatTokens(totalTokens)}</span>
-                <span className="opacity-60">/ {formatTokens(contextLimit)}</span>
-              </span>
+              <>
+                <span
+                  className={`px-2.5 py-1 rounded-full text-xs font-mono border flex items-center gap-1.5 ${tokenColor}`}
+                  title={`${getModelMeta(primaryModel)?.short ?? "Model"} 上下文：${totalTokens.toLocaleString()} / ${contextLimit.toLocaleString()}（约 ${(tokenRatio * 100).toFixed(1)}%）\n隐藏的消息不计入。`}
+                  data-testid="badge-token-count"
+                >
+                  {isRoundtable && (
+                    <span className="text-sky-600 dark:text-sky-400 font-semibold opacity-80 mr-0.5">
+                      {getModelMeta(primaryModel)?.short}
+                    </span>
+                  )}
+                  <span className="opacity-70">≈</span>
+                  <span className="font-semibold">{formatTokens(totalTokens)}</span>
+                  <span className="opacity-60">/ {formatTokens(contextLimit)}</span>
+                </span>
+                {isRoundtable && activeSecondaryModel && (
+                  <span
+                    className={`px-2.5 py-1 rounded-full text-xs font-mono border flex items-center gap-1.5 ${secondaryTokenColor}`}
+                    title={`${activeSecondaryModel.short} 上下文：${totalTokens.toLocaleString()} / ${secondaryContextLimit.toLocaleString()}（约 ${(secondaryRatio * 100).toFixed(1)}%）`}
+                    data-testid="badge-token-count-secondary"
+                  >
+                    <span className="text-amber-600 dark:text-amber-400 font-semibold opacity-80 mr-0.5">
+                      {activeSecondaryModel.short}
+                    </span>
+                    <span className="opacity-70">≈</span>
+                    <span className="font-semibold">{formatTokens(totalTokens)}</span>
+                    <span className="opacity-60">/ {formatTokens(secondaryContextLimit)}</span>
+                  </span>
+                )}
+              </>
             )}
             {!activeConversation && (
               <div className="flex items-center gap-2">
-                <span className="text-xs text-muted-foreground">Model</span>
-                <Select value={selectedModel} onValueChange={setSelectedModel}>
-                  <SelectTrigger className="w-[180px] h-8 text-xs" data-testid="select-model">
-                    <SelectValue placeholder="Select model" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {MODELS.map((m) => (
-                      <SelectItem key={m.id} value={m.id} data-testid={`option-model-${m.id}`}>
-                        {m.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                {conversationMode === "single" ? (
+                  <>
+                    <span className="text-xs text-muted-foreground">Model</span>
+                    <Select value={selectedModel} onValueChange={setSelectedModel}>
+                      <SelectTrigger className="w-[180px] h-8 text-xs" data-testid="select-model">
+                        <SelectValue placeholder="Select model" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {MODELS.map((m) => (
+                          <SelectItem key={m.id} value={m.id} data-testid={`option-model-${m.id}`}>
+                            {m.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </>
+                ) : (
+                  <span className="text-xs text-muted-foreground italic">
+                    圆桌模式：Gemini × Claude
+                  </span>
+                )}
               </div>
             )}
           </div>
@@ -472,6 +593,37 @@ export function ChatPage() {
               <p className="text-muted-foreground leading-relaxed">
                 Choose a model and let the conversation flow like ink on paper.
               </p>
+
+              {/* Mode toggle: single vs roundtable */}
+              <div className="flex items-center gap-2 pt-1">
+                <Button
+                  type="button"
+                  variant={conversationMode === "single" ? "default" : "outline"}
+                  size="sm"
+                  onClick={() => setConversationMode("single")}
+                  data-testid="button-mode-single"
+                  className="text-xs"
+                >
+                  <Bot className="w-3.5 h-3.5 mr-1.5" />
+                  单模型
+                </Button>
+                <Button
+                  type="button"
+                  variant={conversationMode === "roundtable" ? "default" : "outline"}
+                  size="sm"
+                  onClick={() => setConversationMode("roundtable")}
+                  data-testid="button-mode-roundtable"
+                  className="text-xs"
+                >
+                  <Users className="w-3.5 h-3.5 mr-1.5" />
+                  圆桌（Gemini × Claude）
+                </Button>
+              </div>
+              {conversationMode === "roundtable" && (
+                <p className="text-xs text-muted-foreground/80 max-w-md leading-relaxed -mt-1">
+                  在圆桌里，你可以指定让 Gemini 或 Claude 单独回应，由你来决定谁先发言、谁来补充。
+                </p>
+              )}
 
               {/* System prompt configurator */}
               <div className="w-full pt-4">
@@ -534,29 +686,68 @@ export function ChatPage() {
                 const isUser = msg.role === "user";
                 const canCollapse = isLongMessage(msg.content);
                 const isCollapsed = canCollapse && collapsedMsgs.has(msg.id);
+                const isHidden = !!msg.hidden;
+                const tone = isUser ? null : modelTone(msg.model ?? null);
+                const modelMeta = !isUser && msg.model ? getModelMeta(msg.model) : null;
                 return (
                   <div
                     key={msg.id}
                     data-msg-id={msg.id}
-                    className={`flex gap-4 scroll-mt-4 ${isUser ? "justify-end" : "justify-start"}`}
+                    className={`flex gap-4 scroll-mt-4 transition-opacity ${
+                      isUser ? "justify-end" : "justify-start"
+                    } ${isHidden ? "opacity-50" : ""}`}
                   >
                     {!isUser && (
-                      <div className="w-8 h-8 rounded-full bg-primary/10 ring-1 ring-primary/20 flex items-center justify-center flex-shrink-0">
-                        <Bot className="w-4 h-4 text-primary" />
+                      <div
+                        className={`w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 ring-1 ${
+                          tone ? `${tone.bg} ${tone.ring}` : "bg-primary/10 ring-primary/20"
+                        }`}
+                        title={modelMeta?.name ?? "AI"}
+                      >
+                        <Bot className={`w-4 h-4 ${tone?.text ?? "text-primary"}`} />
                       </div>
                     )}
                     <div
-                      className={`max-w-[85%] min-w-0 rounded-2xl px-4 py-3 group/bubble ${
+                      className={`max-w-[85%] min-w-0 rounded-2xl px-4 py-3 group/bubble relative ${
                         isUser
                           ? "bg-primary/10 text-foreground border border-primary/20 shadow-sm"
-                          : "bg-card/70 backdrop-blur-sm border border-border text-foreground shadow-sm"
+                          : isRoundtable && tone
+                            ? `${tone.bg} backdrop-blur-sm border ${tone.ring.replace("ring-", "border-")} text-foreground shadow-sm`
+                            : "bg-card/70 backdrop-blur-sm border border-border text-foreground shadow-sm"
                       }`}
                     >
+                      {/* Model label + hide toggle row */}
+                      <div className="flex items-center justify-between gap-2 mb-1.5 -mt-0.5">
+                        <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider opacity-70">
+                          {!isUser && modelMeta && (
+                            <span className={tone?.text}>{modelMeta.short}</span>
+                          )}
+                          {isHidden && (
+                            <span className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground border border-border normal-case tracking-normal">
+                              已隐藏 · 不参与上下文
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => toggleHidden(msg.id, isHidden)}
+                          title={isHidden ? "重新加入上下文" : "从上下文中隐藏（消息保留显示）"}
+                          data-testid={`button-toggle-hidden-${msg.id}`}
+                          className="opacity-0 group-hover/bubble:opacity-60 hover:!opacity-100 transition-opacity p-1 rounded hover:bg-background/50"
+                        >
+                          {isHidden ? (
+                            <EyeOff className="w-3 h-3" />
+                          ) : (
+                            <Eye className="w-3 h-3" />
+                          )}
+                        </button>
+                      </div>
+
                       <div className="relative">
                         <div
                           className={`chat-md prose ${proseClass} prose-sm max-w-none ${
                             isCollapsed ? "max-h-[5rem] overflow-hidden" : ""
-                          }`}
+                          } ${isHidden ? "line-through decoration-muted-foreground/40" : ""}`}
                         >
                           <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
                         </div>
@@ -602,19 +793,32 @@ export function ChatPage() {
                 );
               })}
 
-              {isStreaming && streamedContent && (
-                <div className="flex gap-4 justify-start">
-                  <div className="w-8 h-8 rounded-full bg-primary/10 ring-1 ring-primary/20 flex items-center justify-center flex-shrink-0">
-                    <Bot className="w-4 h-4 text-primary" />
-                  </div>
-                  <div className="max-w-[85%] min-w-0 rounded-2xl px-4 py-3 bg-card/70 backdrop-blur-sm border border-border text-foreground shadow-sm">
-                    <div className={`chat-md prose ${proseClass} prose-sm max-w-none`}>
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>{streamedContent}</ReactMarkdown>
-                      <span className="inline-block w-1.5 h-4 ml-1 bg-primary animate-pulse align-middle rounded-sm" />
+              {isStreaming && streamedContent && (() => {
+                const tone = modelTone(streamingModel);
+                const meta = streamingModel ? getModelMeta(streamingModel) : null;
+                return (
+                  <div className="flex gap-4 justify-start">
+                    <div className={`w-8 h-8 rounded-full ${tone.bg} ring-1 ${tone.ring} flex items-center justify-center flex-shrink-0`}>
+                      <Bot className={`w-4 h-4 ${tone.text}`} />
+                    </div>
+                    <div className={`max-w-[85%] min-w-0 rounded-2xl px-4 py-3 ${
+                      isRoundtable
+                        ? `${tone.bg} backdrop-blur-sm border ${tone.ring.replace("ring-", "border-")}`
+                        : "bg-card/70 backdrop-blur-sm border border-border"
+                    } text-foreground shadow-sm`}>
+                      {meta && (
+                        <div className={`text-[10px] font-medium uppercase tracking-wider mb-1.5 -mt-0.5 ${tone.text}`}>
+                          {meta.short}
+                        </div>
+                      )}
+                      <div className={`chat-md prose ${proseClass} prose-sm max-w-none`}>
+                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{streamedContent}</ReactMarkdown>
+                        <span className={`inline-block w-1.5 h-4 ml-1 animate-pulse align-middle rounded-sm ${tone.text} bg-current`} />
+                      </div>
                     </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
 
               {streamError && !isStreaming && (
                 <div className="flex gap-4 justify-start">
@@ -700,15 +904,54 @@ export function ChatPage() {
                 {input.length} 字 · ≈{formatTokens(estimateTokens(input))} tokens
               </span>
             )}
-            <Button
-              size="icon"
-              className="absolute right-2 bottom-3 h-9 w-9 rounded-lg shadow"
-              onClick={handleSend}
-              disabled={!input.trim() || isStreaming}
-              data-testid="button-send"
-            >
-              {isStreaming ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-            </Button>
+            {/* Send buttons. In roundtable: two model-targeted buttons.
+                In single mode: regular send. Roundtable lets empty input "pass turn". */}
+            {(isRoundtable || (!activeConversationId && conversationMode === "roundtable")) ? (
+              <div className="absolute right-2 bottom-2.5 flex gap-1.5">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-9 px-3 rounded-lg shadow-sm border-sky-500/40 text-sky-700 dark:text-sky-300 hover:bg-sky-500/15 hover:text-sky-700 dark:hover:text-sky-200"
+                  onClick={() => handleSendAs(GEMINI_ID)}
+                  disabled={isStreaming || (!activeConversationId && !input.trim())}
+                  title={!input.trim() && activeConversationId ? "不输入消息，直接让 Gemini 接续上一轮" : "让 Gemini 回应"}
+                  data-testid="button-send-gemini"
+                >
+                  {isStreaming && streamingModel === GEMINI_ID ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5 mr-1" />
+                  )}
+                  Gemini
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-9 px-3 rounded-lg shadow-sm border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/15 hover:text-amber-700 dark:hover:text-amber-200"
+                  onClick={() => handleSendAs(CLAUDE_ID)}
+                  disabled={isStreaming || (!activeConversationId && !input.trim())}
+                  title={!input.trim() && activeConversationId ? "不输入消息，直接让 Claude 接续上一轮" : "让 Claude 回应"}
+                  data-testid="button-send-claude"
+                >
+                  {isStreaming && streamingModel === CLAUDE_ID ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5 mr-1" />
+                  )}
+                  Claude
+                </Button>
+              </div>
+            ) : (
+              <Button
+                size="icon"
+                className="absolute right-2 bottom-3 h-9 w-9 rounded-lg shadow"
+                onClick={handleSend}
+                disabled={!input.trim() || isStreaming}
+                data-testid="button-send"
+              >
+                {isStreaming ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+              </Button>
+            )}
           </div>
         </div>
 

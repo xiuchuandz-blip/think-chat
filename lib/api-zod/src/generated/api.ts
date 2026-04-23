@@ -22,6 +22,8 @@ export const ListOpenrouterConversationsResponseItem = zod.object({
   id: zod.number(),
   title: zod.string(),
   model: zod.string(),
+  secondaryModel: zod.string().nullish(),
+  mode: zod.enum(["single", "roundtable"]),
   systemPrompt: zod.string().nullish(),
   createdAt: zod.coerce.date(),
 });
@@ -35,6 +37,8 @@ export const ListOpenrouterConversationsResponse = zod.array(
 export const CreateOpenrouterConversationBody = zod.object({
   title: zod.string(),
   model: zod.string(),
+  secondaryModel: zod.string().nullish(),
+  mode: zod.enum(["single", "roundtable"]).optional(),
   systemPrompt: zod.string().nullish(),
 });
 
@@ -49,6 +53,8 @@ export const GetOpenrouterConversationResponse = zod.object({
   id: zod.number(),
   title: zod.string(),
   model: zod.string(),
+  secondaryModel: zod.string().nullish(),
+  mode: zod.enum(["single", "roundtable"]),
   systemPrompt: zod.string().nullish(),
   createdAt: zod.coerce.date(),
   messages: zod.array(
@@ -57,6 +63,8 @@ export const GetOpenrouterConversationResponse = zod.object({
       conversationId: zod.number(),
       role: zod.string(),
       content: zod.string(),
+      model: zod.string().nullish(),
+      hidden: zod.boolean(),
       createdAt: zod.coerce.date(),
     }),
   ),
@@ -81,6 +89,8 @@ export const ListOpenrouterMessagesResponseItem = zod.object({
   conversationId: zod.number(),
   role: zod.string(),
   content: zod.string(),
+  model: zod.string().nullish(),
+  hidden: zod.boolean(),
   createdAt: zod.coerce.date(),
 });
 export const ListOpenrouterMessagesResponse = zod.array(
@@ -96,4 +106,31 @@ export const SendOpenrouterMessageParams = zod.object({
 
 export const SendOpenrouterMessageBody = zod.object({
   content: zod.string(),
+  targetModel: zod
+    .string()
+    .optional()
+    .describe(
+      "For roundtable mode, which model should respond. Defaults to conversation.model.",
+    ),
+});
+
+/**
+ * @summary Update message attributes (currently only hidden flag)
+ */
+export const UpdateOpenrouterMessageParams = zod.object({
+  messageId: zod.coerce.number(),
+});
+
+export const UpdateOpenrouterMessageBody = zod.object({
+  hidden: zod.boolean(),
+});
+
+export const UpdateOpenrouterMessageResponse = zod.object({
+  id: zod.number(),
+  conversationId: zod.number(),
+  role: zod.string(),
+  content: zod.string(),
+  model: zod.string().nullish(),
+  hidden: zod.boolean(),
+  createdAt: zod.coerce.date(),
 });

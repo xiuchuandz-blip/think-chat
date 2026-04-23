@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@workspace/db";
 import { conversations, messages } from "@workspace/db";
 import { openrouter } from "@workspace/integrations-openrouter-ai";
@@ -10,9 +10,100 @@ import {
   DeleteOpenrouterConversationParams,
   ListOpenrouterMessagesParams,
   SendOpenrouterMessageParams,
+  UpdateOpenrouterMessageParams,
+  UpdateOpenrouterMessageBody,
 } from "@workspace/api-zod";
 
 const router = Router();
+
+const MODEL_LABELS: Record<string, string> = {
+  "google/gemini-3.1-pro-preview": "Gemini",
+  "anthropic/claude-opus-4.6": "Claude",
+};
+
+function modelLabel(modelId: string | null | undefined): string {
+  if (!modelId) return "AI";
+  return MODEL_LABELS[modelId] ?? modelId.split("/").pop() ?? modelId;
+}
+
+function buildRoundtableSystemPrompt(
+  selfModel: string,
+  otherModel: string,
+  baseSystemPrompt: string | null,
+): string {
+  const self = modelLabel(selfModel);
+  const other = modelLabel(otherModel);
+  const roundtable = `你正在参与一场"圆桌讨论"。务必严格遵守以下规则，绝不可违反：
+
+【你的身份】
+- 你是 ${self}（模型 ID：${selfModel}）。
+- 圆桌另一位 AI 是 ${other}（模型 ID：${otherModel}），它和你是平等的协作者，不是你。
+- 还有一位"召集人"，是真实的人类用户，由 TA 来引导讨论方向。
+
+【上下文中的发言标签】
+- 以"[召集人]"开头的消息，是人类的发言，请把它当作你要回应的对象或讨论的指令。
+- 以"[${other}]"开头的消息，是另一位 AI 的发言，**绝对不是你说的话**。请阅读它的观点。
+- 没有任何标签、直接出现的助手消息，是你（${self}）自己之前说过的话。
+
+【你的回复原则】
+1. 直接以你自己的视角回复，不要在开头写"${self}：""[${self}]"或任何身份标签。
+2. **不要假装自己是 ${other}**，不要复述或冒用对方的发言。
+3. 你可以同意、补充、或礼貌地反驳 ${other} 的观点；目标是与 ${other} 互相查漏补缺，给召集人提供尽可能完整、深入的思考。
+4. 如果与 ${other} 意见不合，明确指出分歧点和你的依据，而不是含糊带过。
+5. 如果上下文中有"[${other}]"刚刚发表的观点，优先围绕它展开你的回应。`;
+
+  if (baseSystemPrompt && baseSystemPrompt.trim()) {
+    return `${baseSystemPrompt.trim()}\n\n---\n\n${roundtable}`;
+  }
+  return roundtable;
+}
+
+interface ChatMsg {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+function buildChatMessages(
+  history: Array<{ role: string; content: string; model: string | null; hidden: boolean }>,
+  convo: { mode: string; model: string; secondaryModel: string | null; systemPrompt: string | null },
+  targetModel: string,
+): ChatMsg[] {
+  const visible = history.filter((m) => !m.hidden);
+  const result: ChatMsg[] = [];
+
+  if (convo.mode === "roundtable") {
+    const otherModel =
+      targetModel === convo.model ? convo.secondaryModel ?? convo.model : convo.model;
+    result.push({
+      role: "system",
+      content: buildRoundtableSystemPrompt(targetModel, otherModel, convo.systemPrompt),
+    });
+    for (const m of visible) {
+      if (m.role === "user") {
+        result.push({ role: "user", content: `[召集人]\n${m.content}` });
+      } else if (m.role === "assistant") {
+        const isSelf = (m.model ?? convo.model) === targetModel;
+        if (isSelf) {
+          result.push({ role: "assistant", content: m.content });
+        } else {
+          const other = modelLabel(m.model ?? otherModel);
+          result.push({ role: "user", content: `[${other}]\n${m.content}` });
+        }
+      }
+    }
+  } else {
+    if (convo.systemPrompt && convo.systemPrompt.trim()) {
+      result.push({ role: "system", content: convo.systemPrompt });
+    }
+    for (const m of visible) {
+      if (m.role === "user" || m.role === "assistant") {
+        result.push({ role: m.role, content: m.content });
+      }
+    }
+  }
+
+  return result;
+}
 
 router.get("/openrouter/conversations", async (req, res) => {
   const convos = await db
@@ -28,10 +119,26 @@ router.post("/openrouter/conversations", async (req, res) => {
     res.status(400).json({ error: "Invalid request body" });
     return;
   }
-  const { title, model, systemPrompt } = parsed.data;
+  const { title, model, systemPrompt, mode, secondaryModel } = parsed.data;
+  const effectiveMode = mode ?? "single";
+  if (effectiveMode === "roundtable") {
+    if (!secondaryModel || secondaryModel === model) {
+      res.status(400).json({
+        error:
+          "Roundtable mode requires a secondaryModel that differs from model",
+      });
+      return;
+    }
+  }
   const [convo] = await db
     .insert(conversations)
-    .values({ title, model, systemPrompt: systemPrompt || null })
+    .values({
+      title,
+      model,
+      mode: effectiveMode,
+      secondaryModel: effectiveMode === "roundtable" ? secondaryModel : null,
+      systemPrompt: systemPrompt || null,
+    })
     .returning();
   res.status(201).json(convo);
 });
@@ -98,6 +205,31 @@ router.get("/openrouter/conversations/:id/messages", async (req, res) => {
   res.json(msgs);
 });
 
+router.patch("/openrouter/messages/:messageId", async (req, res) => {
+  const paramsParsed = UpdateOpenrouterMessageParams.safeParse({
+    messageId: parseInt(req.params.messageId),
+  });
+  if (!paramsParsed.success) {
+    res.status(400).json({ error: "Invalid id" });
+    return;
+  }
+  const bodyParsed = UpdateOpenrouterMessageBody.safeParse(req.body);
+  if (!bodyParsed.success) {
+    res.status(400).json({ error: "Invalid request body" });
+    return;
+  }
+  const [updated] = await db
+    .update(messages)
+    .set({ hidden: bodyParsed.data.hidden })
+    .where(eq(messages.id, paramsParsed.data.messageId))
+    .returning();
+  if (!updated) {
+    res.status(404).json({ error: "Message not found" });
+    return;
+  }
+  res.json(updated);
+});
+
 router.post("/openrouter/conversations/:id/messages", async (req, res) => {
   const paramsParsed = SendOpenrouterMessageParams.safeParse({
     id: parseInt(req.params.id),
@@ -113,7 +245,7 @@ router.post("/openrouter/conversations/:id/messages", async (req, res) => {
   }
 
   const { id } = paramsParsed.data;
-  const { content } = bodyParsed.data;
+  const { content, targetModel } = bodyParsed.data;
 
   const [convo] = await db
     .select()
@@ -124,11 +256,20 @@ router.post("/openrouter/conversations/:id/messages", async (req, res) => {
     return;
   }
 
-  await db.insert(messages).values({
-    conversationId: id,
-    role: "user",
-    content,
-  });
+  const allowedModels = new Set([convo.model, convo.secondaryModel].filter(Boolean) as string[]);
+  const effectiveTarget =
+    targetModel && allowedModels.has(targetModel) ? targetModel : convo.model;
+
+  // Only insert a user message if content is non-empty.
+  // (Empty content lets the user pass the turn to a model without speaking.)
+  if (content && content.trim().length > 0) {
+    await db.insert(messages).values({
+      conversationId: id,
+      role: "user",
+      content,
+      hidden: false,
+    });
+  }
 
   const history = await db
     .select()
@@ -136,16 +277,7 @@ router.post("/openrouter/conversations/:id/messages", async (req, res) => {
     .where(eq(messages.conversationId, id))
     .orderBy(messages.createdAt);
 
-  const chatMessages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [];
-  if (convo.systemPrompt && convo.systemPrompt.trim()) {
-    chatMessages.push({ role: "system", content: convo.systemPrompt });
-  }
-  for (const m of history) {
-    chatMessages.push({
-      role: m.role as "user" | "assistant",
-      content: m.content,
-    });
-  }
+  const chatMessages = buildChatMessages(history, convo, effectiveTarget);
 
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache");
@@ -155,11 +287,11 @@ router.post("/openrouter/conversations/:id/messages", async (req, res) => {
 
   try {
     const stream = await openrouter.chat.completions.create({
-      model: convo.model,
+      model: effectiveTarget,
       max_tokens: 8192,
       messages: chatMessages,
       stream: true,
-      ...(convo.model.startsWith("anthropic/")
+      ...(effectiveTarget.startsWith("anthropic/")
         ? {
             provider: {
               order: ["Anthropic", "AWS Bedrock"],
@@ -180,9 +312,11 @@ router.post("/openrouter/conversations/:id/messages", async (req, res) => {
       conversationId: id,
       role: "assistant",
       content: fullResponse,
+      model: effectiveTarget,
+      hidden: false,
     });
 
-    res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+    res.write(`data: ${JSON.stringify({ done: true, model: effectiveTarget })}\n\n`);
     res.end();
   } catch (error) {
     const errMsg = error instanceof Error ? error.message : "Unknown error";

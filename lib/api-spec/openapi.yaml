@@ -141,6 +141,36 @@ paths:
           description: SSE stream of assistant response chunks
           content:
             text/event-stream: {}
+  /openrouter/messages/{messageId}:
+    patch:
+      operationId: updateOpenrouterMessage
+      tags: [openrouter]
+      summary: Update message attributes (currently only hidden flag)
+      parameters:
+        - name: messageId
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateOpenrouterMessageBody"
+      responses:
+        "200":
+          description: Updated message
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenrouterMessage"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenrouterError"
 components:
   schemas:
     HealthStatus:
@@ -159,6 +189,12 @@ components:
           type: string
         model:
           type: string
+        secondaryModel:
+          type: string
+          nullable: true
+        mode:
+          type: string
+          enum: [single, roundtable]
         systemPrompt:
           type: string
           nullable: true
@@ -169,6 +205,7 @@ components:
         - id
         - title
         - model
+        - mode
         - createdAt
     OpenrouterMessage:
       type: object
@@ -181,6 +218,11 @@ components:
           type: string
         content:
           type: string
+        model:
+          type: string
+          nullable: true
+        hidden:
+          type: boolean
         createdAt:
           type: string
           format: date-time
@@ -189,6 +231,7 @@ components:
         - conversationId
         - role
         - content
+        - hidden
         - createdAt
     CreateOpenrouterConversationBody:
       type: object
@@ -197,6 +240,12 @@ components:
           type: string
         model:
           type: string
+        secondaryModel:
+          type: string
+          nullable: true
+        mode:
+          type: string
+          enum: [single, roundtable]
         systemPrompt:
           type: string
           nullable: true
@@ -208,8 +257,18 @@ components:
       properties:
         content:
           type: string
+        targetModel:
+          type: string
+          description: For roundtable mode, which model should respond. Defaults to conversation.model.
       required:
         - content
+    UpdateOpenrouterMessageBody:
+      type: object
+      properties:
+        hidden:
+          type: boolean
+      required:
+        - hidden
     OpenrouterConversationWithMessages:
       type: object
       properties:
@@ -219,6 +278,12 @@ components:
           type: string
         model:
           type: string
+        secondaryModel:
+          type: string
+          nullable: true
+        mode:
+          type: string
+          enum: [single, roundtable]
         systemPrompt:
           type: string
           nullable: true
@@ -233,6 +298,7 @@ components:
         - id
         - title
         - model
+        - mode
         - createdAt
         - messages
     OpenrouterError:

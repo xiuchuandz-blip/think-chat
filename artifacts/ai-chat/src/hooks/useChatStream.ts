@@ -3,13 +3,18 @@ import { useQueryClient } from "@tanstack/react-query";
 import { getListOpenrouterMessagesQueryKey, getSendOpenrouterMessageUrl } from "@workspace/api-client-react";
 
 interface UseChatStreamOptions {
-  onFinish?: () => void;
+  onFinish?: (modelId?: string) => void;
   onError?: (error: Error) => void;
+}
+
+interface SendOpts {
+  targetModel?: string;
 }
 
 export function useChatStream({ onFinish, onError }: UseChatStreamOptions = {}) {
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamedContent, setStreamedContent] = useState("");
+  const [streamingModel, setStreamingModel] = useState<string | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const queryClient = useQueryClient();
@@ -20,15 +25,17 @@ export function useChatStream({ onFinish, onError }: UseChatStreamOptions = {}) 
       abortControllerRef.current = null;
     }
     setIsStreaming(false);
+    setStreamingModel(null);
   }, []);
 
   const sendMessage = useCallback(
-    async (content: string, conversationId: number) => {
+    async (content: string, conversationId: number, opts: SendOpts = {}) => {
       if (!conversationId) return;
 
       stopStream();
       setIsStreaming(true);
       setStreamedContent("");
+      setStreamingModel(opts.targetModel ?? null);
       setStreamError(null);
 
       const controller = new AbortController();
@@ -46,7 +53,7 @@ export function useChatStream({ onFinish, onError }: UseChatStreamOptions = {}) 
           headers: {
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ content }),
+          body: JSON.stringify({ content, ...(opts.targetModel ? { targetModel: opts.targetModel } : {}) }),
           signal: controller.signal,
         });
 
@@ -62,14 +69,15 @@ export function useChatStream({ onFinish, onError }: UseChatStreamOptions = {}) 
         }
 
         let done = false;
+        let finishedModel: string | undefined = opts.targetModel;
         while (!done) {
           const { value, done: readerDone } = await reader.read();
           done = readerDone;
-          
+
           if (value) {
             const chunk = decoder.decode(value, { stream: true });
             const lines = chunk.split("\n");
-            
+
             for (const line of lines) {
               if (line.startsWith("data: ")) {
                 try {
@@ -78,6 +86,7 @@ export function useChatStream({ onFinish, onError }: UseChatStreamOptions = {}) 
                     setStreamedContent((prev) => prev + data.content);
                   }
                   if (data.done) {
+                    if (data.model) finishedModel = data.model;
                     done = true;
                   }
                 } catch (e) {
@@ -87,10 +96,11 @@ export function useChatStream({ onFinish, onError }: UseChatStreamOptions = {}) 
             }
           }
         }
-        
+
         refreshMessages();
         setIsStreaming(false);
-        if (onFinish) onFinish();
+        setStreamingModel(null);
+        if (onFinish) onFinish(finishedModel);
       } catch (error) {
         if (error instanceof Error && error.name === "AbortError") {
           console.log("Stream aborted");
@@ -99,10 +109,10 @@ export function useChatStream({ onFinish, onError }: UseChatStreamOptions = {}) 
           setStreamError(msg);
           if (onError) onError(error as Error);
         }
-        // Always refresh from server so we don't show stale optimistic data
         refreshMessages();
       } finally {
         setIsStreaming(false);
+        setStreamingModel(null);
       }
     },
     [stopStream, queryClient, onFinish, onError]
@@ -114,6 +124,7 @@ export function useChatStream({ onFinish, onError }: UseChatStreamOptions = {}) 
     sendMessage,
     isStreaming,
     streamedContent,
+    streamingModel,
     streamError,
     clearError,
     stopStream,

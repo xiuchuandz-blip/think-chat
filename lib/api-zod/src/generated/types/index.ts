@@ -7,9 +7,13 @@
  */
 
 export * from "./createOpenrouterConversationBody";
+export * from "./createOpenrouterConversationBodyMode";
 export * from "./healthStatus";
 export * from "./openrouterConversation";
+export * from "./openrouterConversationMode";
 export * from "./openrouterConversationWithMessages";
+export * from "./openrouterConversationWithMessagesMode";
 export * from "./openrouterError";
 export * from "./openrouterMessage";
 export * from "./sendOpenrouterMessageBody";
+export * from "./updateOpenrouterMessageBody";

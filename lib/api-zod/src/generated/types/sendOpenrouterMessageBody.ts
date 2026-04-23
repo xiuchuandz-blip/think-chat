@@ -8,4 +8,6 @@
 
 export interface SendOpenrouterMessageBody {
   content: string;
+  /** For roundtable mode, which model should respond. Defaults to conversation.model. */
+  targetModel?: string;
 }

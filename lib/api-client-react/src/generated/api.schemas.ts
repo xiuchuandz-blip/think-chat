@@ -9,10 +9,20 @@ export interface HealthStatus {
   status: string;
 }
 
+export type OpenrouterConversationMode =
+  (typeof OpenrouterConversationMode)[keyof typeof OpenrouterConversationMode];
+
+export const OpenrouterConversationMode = {
+  single: "single",
+  roundtable: "roundtable",
+} as const;
+
 export interface OpenrouterConversation {
   id: number;
   title: string;
   model: string;
+  secondaryModel?: string | null;
+  mode: OpenrouterConversationMode;
   systemPrompt?: string | null;
   createdAt: string;
 }
@@ -22,23 +32,51 @@ export interface OpenrouterMessage {
   conversationId: number;
   role: string;
   content: string;
+  model?: string | null;
+  hidden: boolean;
   createdAt: string;
 }
+
+export type CreateOpenrouterConversationBodyMode =
+  (typeof CreateOpenrouterConversationBodyMode)[keyof typeof CreateOpenrouterConversationBodyMode];
+
+export const CreateOpenrouterConversationBodyMode = {
+  single: "single",
+  roundtable: "roundtable",
+} as const;
 
 export interface CreateOpenrouterConversationBody {
   title: string;
   model: string;
+  secondaryModel?: string | null;
+  mode?: CreateOpenrouterConversationBodyMode;
   systemPrompt?: string | null;
 }
 
 export interface SendOpenrouterMessageBody {
   content: string;
+  /** For roundtable mode, which model should respond. Defaults to conversation.model. */
+  targetModel?: string;
 }
+
+export interface UpdateOpenrouterMessageBody {
+  hidden: boolean;
+}
+
+export type OpenrouterConversationWithMessagesMode =
+  (typeof OpenrouterConversationWithMessagesMode)[keyof typeof OpenrouterConversationWithMessagesMode];
+
+export const OpenrouterConversationWithMessagesMode = {
+  single: "single",
+  roundtable: "roundtable",
+} as const;
 
 export interface OpenrouterConversationWithMessages {
   id: number;
   title: string;
   model: string;
+  secondaryModel?: string | null;
+  mode: OpenrouterConversationWithMessagesMode;
   systemPrompt?: string | null;
   createdAt: string;
   messages: OpenrouterMessage[];
