@@ -520,14 +520,14 @@ export function ChatPage() {
                   onClick={() => setActiveConversationId(conv.id)}
                   data-testid={`card-conversation-${conv.id}`}
                 >
-                  <div className="flex items-center gap-2 overflow-hidden">
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
                     <MessageSquare className="w-4 h-4 flex-shrink-0" />
                     <span className="truncate text-sm">{conv.title || "New Chat"}</span>
                   </div>
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="opacity-50 hover:opacity-100 hover:bg-destructive/10 h-6 w-6 flex-shrink-0"
+                    className="ml-1 opacity-0 group-hover:opacity-70 hover:!opacity-100 focus:opacity-100 hover:bg-destructive/10 h-6 w-6 flex-shrink-0 transition-opacity"
                     onClick={(e) => {
                       e.stopPropagation();
                       setPendingDeleteId(conv.id);
