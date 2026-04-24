@@ -14,6 +14,7 @@ import { useTheme } from "@/hooks/useTheme";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Input } from "@/components/ui/input";
 import {
   Plus, MessageSquare, Trash2, Send, Loader2, Bot, User, BrainCircuit,
   Sun, Moon, Image as ImageIcon, ImageOff, Settings2, ChevronDown, ChevronUp,
@@ -135,13 +136,31 @@ function formatRelativeTime(input: string | Date): string {
   return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
 }
 
-const SYSTEM_PRESETS = [
-  { label: "默认（无设定）", value: "" },
-  { label: "翻译助手", value: "你是一位专业的中英文翻译助手。请直接给出翻译结果，不要添加多余的解释，除非我特别要求。" },
-  { label: "代码审查员", value: "你是一位资深代码审查员。请直接指出代码中的问题、潜在 bug、性能瓶颈和不符合最佳实践之处，给出具体的修改建议，不要客套。" },
-  { label: "写作润色", value: "你是一位中文写作老师。请帮我润色文字，使其更流畅、地道、有感染力，并简要说明你的修改思路。" },
-  { label: "苏格拉底式导师", value: "你是一位苏格拉底式的导师。不要直接给我答案，而是通过提问引导我自己思考、推导出结论。" },
-];
+type SystemPreset = { id: string; name: string; content: string };
+const SYSTEM_PRESETS_KEY = "system-presets";
+
+function loadSystemPresets(): SystemPreset[] {
+  try {
+    const raw = localStorage.getItem(SYSTEM_PRESETS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (p): p is SystemPreset =>
+        p && typeof p.id === "string" && typeof p.name === "string" && typeof p.content === "string",
+    );
+  } catch {
+    return [];
+  }
+}
+
+function saveSystemPresets(presets: SystemPreset[]) {
+  try {
+    localStorage.setItem(SYSTEM_PRESETS_KEY, JSON.stringify(presets));
+  } catch {
+    /* ignore quota errors */
+  }
+}
 
 export function ChatPage() {
   const queryClient = useQueryClient();
@@ -159,6 +178,11 @@ export function ChatPage() {
   const [conversationMode, setConversationMode] = useState<"single" | "roundtable">("single");
   const [systemPrompt, setSystemPrompt] = useState("");
   const [showSystemPrompt, setShowSystemPrompt] = useState(false);
+  const [systemPresets, setSystemPresets] = useState<SystemPreset[]>(() => loadSystemPresets());
+  const [activePresetId, setActivePresetId] = useState<string | null>(null);
+  const [savePresetOpen, setSavePresetOpen] = useState(false);
+  const [savePresetName, setSavePresetName] = useState("");
+  const [pendingDeletePresetId, setPendingDeletePresetId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   const [collapsedMsgs, setCollapsedMsgs] = useState<Set<number>>(new Set());
@@ -394,6 +418,7 @@ export function ChatPage() {
   const handleNewChat = () => {
     setActiveConversationId(null);
     setSystemPrompt("");
+    setActivePresetId(null);
     setShowSystemPrompt(false);
     setConversationMode("single");
   };
@@ -793,36 +818,105 @@ export function ChatPage() {
 
                 {showSystemPrompt && (
                   <div className="mt-3 space-y-2 text-left">
-                    <Select
-                      value={
-                        SYSTEM_PRESETS.find((p) => p.value === systemPrompt)?.value ?? "__custom"
-                      }
-                      onValueChange={(v) => {
-                        if (v !== "__custom") setSystemPrompt(v);
-                      }}
-                    >
-                      <SelectTrigger className="w-full h-9 text-xs" data-testid="select-preset">
-                        <SelectValue placeholder="选择预设…" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {SYSTEM_PRESETS.map((p) => (
-                          <SelectItem key={p.label} value={p.value || "__empty"}>
-                            {p.label}
-                          </SelectItem>
-                        ))}
-                        <SelectItem value="__custom">自定义…</SelectItem>
-                      </SelectContent>
-                    </Select>
+                    <div className="flex items-center gap-2">
+                      <Select
+                        value={activePresetId ?? "__none"}
+                        onValueChange={(v) => {
+                          if (v === "__none") {
+                            setActivePresetId(null);
+                            setSystemPrompt("");
+                            return;
+                          }
+                          const preset = systemPresets.find((p) => p.id === v);
+                          if (preset) {
+                            setActivePresetId(preset.id);
+                            setSystemPrompt(preset.content);
+                          }
+                        }}
+                      >
+                        <SelectTrigger className="flex-1 h-9 text-xs" data-testid="select-preset">
+                          <SelectValue placeholder="选择已保存的设定…" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__none">不使用设定</SelectItem>
+                          {systemPresets.length === 0 ? (
+                            <div className="px-2 py-1.5 text-xs text-muted-foreground select-none">
+                              还没有保存的设定
+                            </div>
+                          ) : (
+                            systemPresets.map((p) => (
+                              <SelectItem key={p.id} value={p.id}>
+                                {p.name}
+                              </SelectItem>
+                            ))
+                          )}
+                        </SelectContent>
+                      </Select>
+                      {activePresetId && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="h-9 w-9 flex-shrink-0 text-muted-foreground hover:text-destructive"
+                          onClick={() => setPendingDeletePresetId(activePresetId)}
+                          title="删除当前设定"
+                          data-testid="button-delete-preset"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </Button>
+                      )}
+                    </div>
                     <Textarea
                       value={systemPrompt}
                       onChange={(e) => setSystemPrompt(e.target.value)}
-                      placeholder="例如：你是一位资深心理咨询师，用温暖、共情的语气回复…"
-                      className="min-h-[100px] text-sm bg-card/80 border-border resize-y"
+                      placeholder="在这里写下角色设定，例如：你是一位资深心理咨询师，用温暖、共情的语气回复…"
+                      className="min-h-[120px] text-sm bg-card/80 border-border resize-y"
                       data-testid="textarea-system-prompt"
                     />
-                    <p className="text-xs text-muted-foreground">
-                      此设定将贯穿当前对话的全部消息，新建对话时可重新设定。
-                    </p>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs text-muted-foreground">
+                        此设定将贯穿当前对话的全部消息。
+                      </p>
+                      <div className="flex items-center gap-1.5 flex-shrink-0">
+                        {activePresetId && (() => {
+                          const preset = systemPresets.find((p) => p.id === activePresetId);
+                          const dirty = preset && preset.content !== systemPrompt;
+                          if (!dirty) return null;
+                          return (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-8 text-xs"
+                              onClick={() => {
+                                const updated = systemPresets.map((p) =>
+                                  p.id === activePresetId ? { ...p, content: systemPrompt } : p,
+                                );
+                                setSystemPresets(updated);
+                                saveSystemPresets(updated);
+                              }}
+                              data-testid="button-update-preset"
+                            >
+                              更新「{preset.name}」
+                            </Button>
+                          );
+                        })()}
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-8 text-xs"
+                          disabled={!systemPrompt.trim()}
+                          onClick={() => {
+                            setSavePresetName("");
+                            setSavePresetOpen(true);
+                          }}
+                          data-testid="button-save-preset"
+                        >
+                          保存为新设定…
+                        </Button>
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
@@ -1089,7 +1183,7 @@ export function ChatPage() {
                 </button>
                 {input.length > 0 && (
                   <span className="text-[10px] text-muted-foreground/70 select-none truncate">
-                    {input.length} 字 · ≈{formatTokens(estimateTokens(input))} tokens
+                    {input.length} 字
                   </span>
                 )}
               </div>
@@ -1197,6 +1291,103 @@ export function ChatPage() {
                   deleteConversation.mutate({ id: pendingDeleteId });
                   setPendingDeleteId(null);
                 }
+              }}
+            >
+              删除
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={savePresetOpen} onOpenChange={setSavePresetOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>保存为新设定</AlertDialogTitle>
+            <AlertDialogDescription>
+              给这个角色设定起一个名字，方便以后快速调用。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <Input
+            value={savePresetName}
+            onChange={(e) => setSavePresetName(e.target.value)}
+            placeholder="例如：心理咨询师 / 翻译助手"
+            autoFocus
+            data-testid="input-preset-name"
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && savePresetName.trim() && systemPrompt.trim()) {
+                e.preventDefault();
+                const newPreset: SystemPreset = {
+                  id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+                  name: savePresetName.trim(),
+                  content: systemPrompt,
+                };
+                const updated = [...systemPresets, newPreset];
+                setSystemPresets(updated);
+                saveSystemPresets(updated);
+                setActivePresetId(newPreset.id);
+                setSavePresetOpen(false);
+              }
+            }}
+          />
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={!savePresetName.trim() || !systemPrompt.trim()}
+              data-testid="button-confirm-save-preset"
+              onClick={() => {
+                if (!savePresetName.trim() || !systemPrompt.trim()) return;
+                const newPreset: SystemPreset = {
+                  id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+                  name: savePresetName.trim(),
+                  content: systemPrompt,
+                };
+                const updated = [...systemPresets, newPreset];
+                setSystemPresets(updated);
+                saveSystemPresets(updated);
+                setActivePresetId(newPreset.id);
+                setSavePresetOpen(false);
+              }}
+            >
+              保存
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={pendingDeletePresetId !== null}
+        onOpenChange={(open) => !open && setPendingDeletePresetId(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>删除该设定？</AlertDialogTitle>
+            <AlertDialogDescription>
+              {(() => {
+                const target = systemPresets.find((p) => p.id === pendingDeletePresetId);
+                return (
+                  <>
+                    确定要删除「<span className="font-medium text-foreground">{target?.name}</span>」吗？
+                    <br />
+                    此操作无法撤销，但已使用此设定的对话不会受到影响。
+                  </>
+                );
+              })()}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              data-testid="button-confirm-delete-preset"
+              onClick={() => {
+                if (pendingDeletePresetId === null) return;
+                const updated = systemPresets.filter((p) => p.id !== pendingDeletePresetId);
+                setSystemPresets(updated);
+                saveSystemPresets(updated);
+                if (activePresetId === pendingDeletePresetId) {
+                  setActivePresetId(null);
+                }
+                setPendingDeletePresetId(null);
               }}
             >
               删除
