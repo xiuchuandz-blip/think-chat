@@ -12,6 +12,7 @@ import {
   SendOpenrouterMessageParams,
   UpdateOpenrouterMessageParams,
   UpdateOpenrouterMessageBody,
+  DeleteOpenrouterMessageParams,
 } from "@workspace/api-zod";
 
 const router = Router();
@@ -228,6 +229,25 @@ router.patch("/openrouter/messages/:messageId", async (req, res) => {
     return;
   }
   res.json(updated);
+});
+
+router.delete("/openrouter/messages/:messageId", async (req, res) => {
+  const parsed = DeleteOpenrouterMessageParams.safeParse({
+    messageId: parseInt(req.params.messageId),
+  });
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid id" });
+    return;
+  }
+  const [deleted] = await db
+    .delete(messages)
+    .where(eq(messages.id, parsed.data.messageId))
+    .returning();
+  if (!deleted) {
+    res.status(404).json({ error: "Message not found" });
+    return;
+  }
+  res.status(204).end();
 });
 
 router.post("/openrouter/conversations/:id/messages", async (req, res) => {

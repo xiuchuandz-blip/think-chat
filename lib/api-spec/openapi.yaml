@@ -171,6 +171,25 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/OpenrouterError"
+    delete:
+      operationId: deleteOpenrouterMessage
+      tags: [openrouter]
+      summary: Permanently delete a message
+      parameters:
+        - name: messageId
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: Deleted
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenrouterError"
 components:
   schemas:
     HealthStatus:

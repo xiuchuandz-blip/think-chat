@@ -18,9 +18,19 @@ import {
   Plus, MessageSquare, Trash2, Send, Loader2, Bot, User, BrainCircuit,
   Sun, Moon, Image as ImageIcon, ImageOff, Settings2, ChevronDown, ChevronUp,
   ChevronsDownUp, ChevronsUpDown, Code2, Type as TypeIcon, Eye, EyeOff, Users,
-  Sparkles,
+  Sparkles, MoreVertical, Copy, Check, FileDown,
 } from "lucide-react";
-import { useUpdateOpenrouterMessage } from "@workspace/api-client-react";
+import {
+  useUpdateOpenrouterMessage,
+  useDeleteOpenrouterMessage,
+} from "@workspace/api-client-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
@@ -283,6 +293,82 @@ export function ChatPage() {
     updateMessage.mutate({ messageId: msgId, data: { hidden: !currentHidden } });
   };
 
+  const deleteMessage = useDeleteOpenrouterMessage({
+    mutation: {
+      onSuccess: () => {
+        if (activeConversationId) {
+          queryClient.invalidateQueries({
+            queryKey: getListOpenrouterMessagesQueryKey(activeConversationId),
+          });
+        }
+      },
+    },
+  });
+
+  const [pendingDeleteMsgId, setPendingDeleteMsgId] = useState<number | null>(null);
+  const [copiedId, setCopiedId] = useState<number | "all" | null>(null);
+
+  const formatMessageMarkdown = (m: {
+    role: string;
+    content: string;
+    model?: string | null;
+    hidden?: boolean;
+  }): string => {
+    const label =
+      m.role === "user"
+        ? "User"
+        : m.role === "system"
+          ? "System"
+          : (m.model && getModelMeta(m.model)?.short) || "Assistant";
+      const tag = m.hidden ? " _(hidden from context)_" : "";
+    return `### ${label}${tag}\n\n${m.content}\n`;
+  };
+
+  const buildAllMarkdown = (): string => {
+    if (!activeConversation || !messages) return "";
+    const header = `# ${activeConversation.title}\n`;
+    const meta: string[] = [];
+    if (isRoundtable) {
+      meta.push(
+        `> 模式：圆桌 · ${getModelMeta(primaryModel)?.short ?? primaryModel} × ${
+          getModelMeta(secondaryModel)?.short ?? secondaryModel
+        }`,
+      );
+    } else {
+      meta.push(`> 模型：${getModelMeta(activeConversation.model)?.name ?? activeConversation.model}`);
+    }
+    if (activeSystemPrompt) {
+      meta.push(`> 系统提示：${activeSystemPrompt.replace(/\n/g, " ")}`);
+    }
+    const body = messages
+      .map((m) => formatMessageMarkdown(m))
+      .join("\n---\n\n");
+    return `${header}\n${meta.join("\n")}\n\n---\n\n${body}`;
+  };
+
+  const writeToClipboard = async (text: string, id: number | "all") => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1800);
+    } catch {
+      // Fallback: temporarily insert a textarea
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand("copy");
+        setCopiedId(id);
+        setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1800);
+      } finally {
+        document.body.removeChild(ta);
+      }
+    }
+  };
+
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
@@ -519,6 +605,21 @@ export function ChatPage() {
           <div className="flex items-center gap-2">
             {activeConversation && messages && messages.length > 0 && (
               <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 text-xs gap-1.5"
+                  onClick={() => writeToClipboard(buildAllMarkdown(), "all")}
+                  data-testid="button-copy-all-markdown"
+                  title="将整段对话复制为 Markdown 文本"
+                >
+                  {copiedId === "all" ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-500" />
+                  ) : (
+                    <FileDown className="w-3.5 h-3.5" />
+                  )}
+                  {copiedId === "all" ? "已复制" : "导出 Markdown"}
+                </Button>
                 <span
                   className={`px-2.5 py-1 rounded-full text-xs font-mono border flex items-center gap-1.5 ${tokenColor}`}
                   title={`${getModelMeta(primaryModel)?.short ?? "Model"} 上下文：${totalTokens.toLocaleString()} / ${contextLimit.toLocaleString()}（约 ${(tokenRatio * 100).toFixed(1)}%）\n隐藏的消息不计入。`}
@@ -728,19 +829,54 @@ export function ChatPage() {
                             </span>
                           )}
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => toggleHidden(msg.id, isHidden)}
-                          title={isHidden ? "重新加入上下文" : "从上下文中隐藏（消息保留显示）"}
-                          data-testid={`button-toggle-hidden-${msg.id}`}
-                          className="opacity-0 group-hover/bubble:opacity-60 hover:!opacity-100 transition-opacity p-1 rounded hover:bg-background/50"
-                        >
-                          {isHidden ? (
-                            <EyeOff className="w-3 h-3" />
-                          ) : (
-                            <Eye className="w-3 h-3" />
-                          )}
-                        </button>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <button
+                              type="button"
+                              title="消息操作"
+                              data-testid={`button-message-actions-${msg.id}`}
+                              className="opacity-0 group-hover/bubble:opacity-60 hover:!opacity-100 transition-opacity p-1 rounded hover:bg-background/50"
+                            >
+                              <MoreVertical className="w-3.5 h-3.5" />
+                            </button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="w-44">
+                            <DropdownMenuItem
+                              onClick={() =>
+                                writeToClipboard(formatMessageMarkdown(msg), msg.id)
+                              }
+                              data-testid={`button-copy-md-${msg.id}`}
+                            >
+                              {copiedId === msg.id ? (
+                                <Check className="w-4 h-4 mr-2 text-emerald-500" />
+                              ) : (
+                                <Copy className="w-4 h-4 mr-2" />
+                              )}
+                              {copiedId === msg.id ? "已复制" : "复制为 Markdown"}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onClick={() => toggleHidden(msg.id, isHidden)}
+                              data-testid={`button-toggle-hidden-${msg.id}`}
+                            >
+                              {isHidden ? (
+                                <Eye className="w-4 h-4 mr-2" />
+                              ) : (
+                                <EyeOff className="w-4 h-4 mr-2" />
+                              )}
+                              {isHidden ? "重新加入上下文" : "从上下文隐藏"}
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              onClick={() => setPendingDeleteMsgId(msg.id)}
+                              data-testid={`button-delete-message-${msg.id}`}
+                              disabled={isStreaming}
+                              className="text-destructive focus:text-destructive"
+                            >
+                              <Trash2 className="w-4 h-4 mr-2" />
+                              {isStreaming ? "回复中无法删除" : "删除消息"}
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
                       </div>
 
                       <div className="relative">
@@ -996,6 +1132,47 @@ export function ChatPage() {
               }}
             >
               删除
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={pendingDeleteMsgId !== null}
+        onOpenChange={(open) => !open && setPendingDeleteMsgId(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>删除这条消息？</AlertDialogTitle>
+            <AlertDialogDescription>
+              该消息将被永久移除，此操作无法撤销。后续模型回复将无法看到这条内容。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel data-testid="button-cancel-delete-message">
+              取消
+            </AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              data-testid="button-confirm-delete-message"
+              disabled={deleteMessage.isPending}
+              onClick={(e) => {
+                e.preventDefault();
+                if (pendingDeleteMsgId !== null && !deleteMessage.isPending) {
+                  const id = pendingDeleteMsgId;
+                  setPendingDeleteMsgId(null);
+                  deleteMessage.mutate({ messageId: id });
+                }
+              }}
+            >
+              {deleteMessage.isPending ? (
+                <>
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  删除中…
+                </>
+              ) : (
+                "删除"
+              )}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

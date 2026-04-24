@@ -134,3 +134,10 @@ export const UpdateOpenrouterMessageResponse = zod.object({
   hidden: zod.boolean(),
   createdAt: zod.coerce.date(),
 });
+
+/**
+ * @summary Permanently delete a message
+ */
+export const DeleteOpenrouterMessageParams = zod.object({
+  messageId: zod.coerce.number(),
+});

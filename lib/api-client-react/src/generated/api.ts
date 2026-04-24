@@ -725,3 +725,87 @@ export const useUpdateOpenrouterMessage = <
 > => {
   return useMutation(getUpdateOpenrouterMessageMutationOptions(options));
 };
+
+/**
+ * @summary Permanently delete a message
+ */
+export const getDeleteOpenrouterMessageUrl = (messageId: number) => {
+  return `/api/openrouter/messages/${messageId}`;
+};
+
+export const deleteOpenrouterMessage = async (
+  messageId: number,
+  options?: RequestInit,
+): Promise<void> => {
+  return customFetch<void>(getDeleteOpenrouterMessageUrl(messageId), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
+export const getDeleteOpenrouterMessageMutationOptions = <
+  TError = ErrorType<OpenrouterError>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof deleteOpenrouterMessage>>,
+    TError,
+    { messageId: number },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof deleteOpenrouterMessage>>,
+  TError,
+  { messageId: number },
+  TContext
+> => {
+  const mutationKey = ["deleteOpenrouterMessage"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof deleteOpenrouterMessage>>,
+    { messageId: number }
+  > = (props) => {
+    const { messageId } = props ?? {};
+
+    return deleteOpenrouterMessage(messageId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type DeleteOpenrouterMessageMutationResult = NonNullable<
+  Awaited<ReturnType<typeof deleteOpenrouterMessage>>
+>;
+
+export type DeleteOpenrouterMessageMutationError = ErrorType<OpenrouterError>;
+
+/**
+ * @summary Permanently delete a message
+ */
+export const useDeleteOpenrouterMessage = <
+  TError = ErrorType<OpenrouterError>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof deleteOpenrouterMessage>>,
+    TError,
+    { messageId: number },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof deleteOpenrouterMessage>>,
+  TError,
+  { messageId: number },
+  TContext
+> => {
+  return useMutation(getDeleteOpenrouterMessageMutationOptions(options));
+};
