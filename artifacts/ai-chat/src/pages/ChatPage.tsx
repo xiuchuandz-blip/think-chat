@@ -119,6 +119,22 @@ function formatTokens(n: number): string {
   return `${(n / 1_000_000).toFixed(2)}M`;
 }
 
+function formatRelativeTime(input: string | Date): string {
+  const t = typeof input === "string" ? new Date(input).getTime() : input.getTime();
+  if (!Number.isFinite(t)) return "";
+  const diff = Date.now() - t;
+  if (diff < 60_000) return "刚刚";
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
+  if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)} 天前`;
+  const d = new Date(t);
+  const now = new Date();
+  if (d.getFullYear() === now.getFullYear()) {
+    return `${d.getMonth() + 1}月${d.getDate()}日`;
+  }
+  return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+}
+
 const SYSTEM_PRESETS = [
   { label: "默认（无设定）", value: "" },
   { label: "翻译助手", value: "你是一位专业的中英文翻译助手。请直接给出翻译结果，不要添加多余的解释，除非我特别要求。" },
@@ -507,38 +523,61 @@ export function ChatPage() {
             <div className="flex justify-center p-4">
               <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />
             </div>
-          ) : (
-            <div className="space-y-1 pb-4">
-              {conversations?.map((conv) => (
-                <div
-                  key={conv.id}
-                  className={`group flex items-center justify-between p-2 rounded-md cursor-pointer transition-colors ${
-                    activeConversationId === conv.id
-                      ? "bg-accent text-accent-foreground"
-                      : "hover:bg-muted text-muted-foreground hover:text-foreground"
-                  }`}
-                  onClick={() => setActiveConversationId(conv.id)}
-                  data-testid={`card-conversation-${conv.id}`}
-                >
-                  <div className="flex items-center gap-2 min-w-0 flex-1">
-                    <MessageSquare className="w-4 h-4 flex-shrink-0" />
-                    <span className="truncate text-sm">{conv.title || "New Chat"}</span>
-                  </div>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="ml-1 opacity-0 group-hover:opacity-70 hover:!opacity-100 focus:opacity-100 hover:bg-destructive/10 h-6 w-6 flex-shrink-0 transition-opacity"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setPendingDeleteId(conv.id);
-                    }}
-                    data-testid={`button-delete-conv-${conv.id}`}
-                    title="删除该对话"
-                  >
-                    <Trash2 className="w-3.5 h-3.5 text-muted-foreground hover:text-destructive" />
-                  </Button>
+          ) : conversations && conversations.length > 0 ? (
+            <div className="space-y-0.5 pb-4 pt-1">
+              {!activeConversationId && (
+                <div className="px-2 pb-1 text-[10px] font-medium tracking-wider uppercase text-muted-foreground/60 select-none">
+                  历史对话
                 </div>
-              ))}
+              )}
+              {conversations.map((conv) => {
+                const isActive = activeConversationId === conv.id;
+                return (
+                  <div
+                    key={conv.id}
+                    className={`group relative flex items-center gap-2 pl-3 pr-1.5 py-2 rounded-lg cursor-pointer transition-all duration-150 ${
+                      isActive
+                        ? "bg-accent/80 text-accent-foreground shadow-sm"
+                        : "hover:bg-muted/60 text-foreground/80 hover:text-foreground"
+                    }`}
+                    onClick={() => setActiveConversationId(conv.id)}
+                    data-testid={`card-conversation-${conv.id}`}
+                  >
+                    {isActive && (
+                      <span className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-r-full bg-primary" />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className={`truncate text-sm leading-snug ${isActive ? "font-medium" : ""}`}>
+                        {conv.title || "新对话"}
+                      </div>
+                      {conv.createdAt && (
+                        <div className="truncate text-[10px] text-muted-foreground/70 mt-0.5">
+                          {formatRelativeTime(conv.createdAt)}
+                        </div>
+                      )}
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="opacity-0 group-hover:opacity-70 hover:!opacity-100 focus:opacity-100 hover:bg-destructive/10 h-6 w-6 flex-shrink-0 transition-opacity"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setPendingDeleteId(conv.id);
+                      }}
+                      data-testid={`button-delete-conv-${conv.id}`}
+                      title="删除该对话"
+                    >
+                      <Trash2 className="w-3.5 h-3.5 text-muted-foreground hover:text-destructive" />
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="px-3 py-8 text-center text-xs text-muted-foreground/70 select-none">
+              还没有对话
+              <br />
+              点击上方「New Chat」开始
             </div>
           )}
         </ScrollArea>
@@ -1011,17 +1050,15 @@ export function ChatPage() {
 
         {/* Input */}
         <div className="p-4 bg-background/60 backdrop-blur-md border-t border-border absolute bottom-0 left-0 right-0">
-          <div className="max-w-5xl mx-auto relative">
+          <div className="max-w-5xl mx-auto rounded-xl border border-border bg-card/80 shadow-sm focus-within:ring-2 focus-within:ring-primary/40 transition">
             <Textarea
               ref={inputRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleInputKeyDown}
-              placeholder="Type your message... (Enter 换行 · Tab 缩进 · 点右侧按钮发送)"
-              className={`w-full pr-14 pl-3 pb-9 bg-card/80 border-border focus-visible:ring-primary min-h-[80px] max-h-[60vh] rounded-xl shadow-sm resize-y py-3 leading-relaxed ${
-                inputMono
-                  ? "font-mono text-[13px]"
-                  : "text-sm"
+              placeholder="Type your message... (Enter 换行 · Tab 缩进 · 点下方按钮发送)"
+              className={`w-full border-0 bg-transparent shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 min-h-[88px] max-h-[60vh] resize-y px-4 py-3 leading-relaxed ${
+                inputMono ? "font-mono text-[13px]" : "text-sm"
               }`}
               style={{ tabSize: 2, MozTabSize: 2 } as React.CSSProperties}
               spellCheck={!inputMono}
@@ -1031,76 +1068,94 @@ export function ChatPage() {
               data-testid="input-message"
               disabled={isStreaming}
             />
-            <button
-              type="button"
-              onClick={() => setInputMono((v) => !v)}
-              title={inputMono ? "切换为常规字体（适合中文聊天）" : "切换为等宽字体（适合粘贴代码）"}
-              data-testid="button-toggle-mono"
-              className="absolute left-2 bottom-2 h-7 px-2 rounded-md text-[11px] flex items-center gap-1 text-muted-foreground hover:text-foreground hover:bg-muted/70 transition-colors"
-            >
-              {inputMono ? (
-                <>
-                  <Code2 className="w-3 h-3" /> 等宽
-                </>
-              ) : (
-                <>
-                  <TypeIcon className="w-3 h-3" /> 常规
-                </>
-              )}
-            </button>
-            {input.length > 0 && (
-              <span className="absolute left-[5.5rem] bottom-2.5 text-[10px] text-muted-foreground/70 pointer-events-none select-none">
-                {input.length} 字 · ≈{formatTokens(estimateTokens(input))} tokens
-              </span>
-            )}
-            {/* Send buttons. In roundtable: two model-targeted buttons.
-                In single mode: regular send. Roundtable lets empty input "pass turn". */}
-            {(isRoundtable || (!activeConversationId && conversationMode === "roundtable")) ? (
-              <div className="absolute right-2 bottom-2.5 flex gap-1.5">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-9 px-3 rounded-lg shadow-sm border-sky-500/40 text-sky-700 dark:text-sky-300 hover:bg-sky-500/15 hover:text-sky-700 dark:hover:text-sky-200"
-                  onClick={() => handleSendAs(GEMINI_ID)}
-                  disabled={isStreaming || (!activeConversationId && !input.trim())}
-                  title={!input.trim() && activeConversationId ? "不输入消息，直接让 Gemini 接续上一轮" : "让 Gemini 回应"}
-                  data-testid="button-send-gemini"
+            <div className="flex items-center justify-between gap-2 px-2 py-2 border-t border-border/60">
+              <div className="flex items-center gap-2 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setInputMono((v) => !v)}
+                  title={inputMono ? "切换为常规字体（适合中文聊天）" : "切换为等宽字体（适合粘贴代码）"}
+                  data-testid="button-toggle-mono"
+                  className="h-7 px-2 rounded-md text-[11px] flex items-center gap-1 text-muted-foreground hover:text-foreground hover:bg-muted/70 transition-colors flex-shrink-0"
                 >
-                  {isStreaming && streamingModel === GEMINI_ID ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />
+                  {inputMono ? (
+                    <>
+                      <Code2 className="w-3 h-3" /> 等宽
+                    </>
                   ) : (
-                    <Sparkles className="w-3.5 h-3.5 mr-1" />
+                    <>
+                      <TypeIcon className="w-3 h-3" /> 常规
+                    </>
                   )}
-                  Gemini
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-9 px-3 rounded-lg shadow-sm border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/15 hover:text-amber-700 dark:hover:text-amber-200"
-                  onClick={() => handleSendAs(CLAUDE_ID)}
-                  disabled={isStreaming || (!activeConversationId && !input.trim())}
-                  title={!input.trim() && activeConversationId ? "不输入消息，直接让 Claude 接续上一轮" : "让 Claude 回应"}
-                  data-testid="button-send-claude"
-                >
-                  {isStreaming && streamingModel === CLAUDE_ID ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />
-                  ) : (
-                    <Sparkles className="w-3.5 h-3.5 mr-1" />
-                  )}
-                  Claude
-                </Button>
+                </button>
+                {input.length > 0 && (
+                  <span className="text-[10px] text-muted-foreground/70 select-none truncate">
+                    {input.length} 字 · ≈{formatTokens(estimateTokens(input))} tokens
+                  </span>
+                )}
               </div>
-            ) : (
-              <Button
-                size="icon"
-                className="absolute right-2 bottom-3 h-9 w-9 rounded-lg shadow"
-                onClick={handleSend}
-                disabled={!input.trim() || isStreaming}
-                data-testid="button-send"
-              >
-                {isStreaming ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-              </Button>
-            )}
+              <div className="flex items-center gap-1.5 flex-shrink-0">
+                {(isRoundtable ||
+                  (!activeConversationId && conversationMode === "roundtable")) ? (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-9 px-3 rounded-lg shadow-sm border-sky-500/40 text-sky-700 dark:text-sky-300 hover:bg-sky-500/15 hover:text-sky-700 dark:hover:text-sky-200"
+                      onClick={() => handleSendAs(GEMINI_ID)}
+                      disabled={isStreaming || (!activeConversationId && !input.trim())}
+                      title={
+                        !input.trim() && activeConversationId
+                          ? "不输入消息，直接让 Gemini 接续上一轮"
+                          : "让 Gemini 回应"
+                      }
+                      data-testid="button-send-gemini"
+                    >
+                      {isStreaming && streamingModel === GEMINI_ID ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5 mr-1" />
+                      )}
+                      Gemini
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-9 px-3 rounded-lg shadow-sm border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/15 hover:text-amber-700 dark:hover:text-amber-200"
+                      onClick={() => handleSendAs(CLAUDE_ID)}
+                      disabled={isStreaming || (!activeConversationId && !input.trim())}
+                      title={
+                        !input.trim() && activeConversationId
+                          ? "不输入消息，直接让 Claude 接续上一轮"
+                          : "让 Claude 回应"
+                      }
+                      data-testid="button-send-claude"
+                    >
+                      {isStreaming && streamingModel === CLAUDE_ID ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5 mr-1" />
+                      )}
+                      Claude
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    size="sm"
+                    className="h-9 px-4 rounded-lg shadow gap-1.5"
+                    onClick={handleSend}
+                    disabled={!input.trim() || isStreaming}
+                    data-testid="button-send"
+                  >
+                    {isStreaming ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Send className="w-4 h-4" />
+                    )}
+                    发送
+                  </Button>
+                )}
+              </div>
+            </div>
           </div>
         </div>
 

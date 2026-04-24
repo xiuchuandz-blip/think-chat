@@ -86,7 +86,7 @@ export function MessageOutline({
 
   return (
     <div
-      className={`hidden xl:flex flex-col absolute top-4 bottom-28 right-3 z-20 pointer-events-none ${
+      className={`hidden xl:flex flex-col absolute top-16 bottom-32 right-3 z-20 pointer-events-none ${
         collapsed ? "w-10" : "w-56"
       } transition-[width] duration-200 [&_button]:pointer-events-auto [&_a]:pointer-events-auto`}
     >
