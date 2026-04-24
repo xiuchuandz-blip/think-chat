@@ -603,6 +603,19 @@ export function ChatPage() {
           </div>
 
           <div className="flex items-center gap-2">
+            {activeConversation && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 text-xs gap-1.5 text-destructive border-destructive/30 hover:bg-destructive/10 hover:text-destructive"
+                onClick={() => activeConversationId && setPendingDeleteId(activeConversationId)}
+                data-testid="button-delete-current-conv"
+                title="删除当前对话（含所有消息）"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                删除对话
+              </Button>
+            )}
             {activeConversation && messages && messages.length > 0 && (
               <>
                 <Button
