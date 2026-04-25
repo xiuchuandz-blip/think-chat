@@ -279,6 +279,18 @@ components:
         targetModel:
           type: string
           description: For roundtable mode, which model should respond. Defaults to conversation.model.
+        provider:
+          type: object
+          nullable: true
+          description: Optional custom OpenAI-compatible provider override. If provided, the server uses these credentials instead of the default integration.
+          properties:
+            baseUrl:
+              type: string
+            apiKey:
+              type: string
+          required:
+            - baseUrl
+            - apiKey
       required:
         - content
     UpdateOpenrouterMessageBody:

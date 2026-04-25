@@ -9,6 +9,7 @@ interface UseChatStreamOptions {
 
 interface SendOpts {
   targetModel?: string;
+  provider?: { baseUrl: string; apiKey: string };
 }
 
 export function useChatStream({ onFinish, onError }: UseChatStreamOptions = {}) {
@@ -53,7 +54,11 @@ export function useChatStream({ onFinish, onError }: UseChatStreamOptions = {}) 
           headers: {
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ content, ...(opts.targetModel ? { targetModel: opts.targetModel } : {}) }),
+          body: JSON.stringify({
+            content,
+            ...(opts.targetModel ? { targetModel: opts.targetModel } : {}),
+            ...(opts.provider ? { provider: opts.provider } : {}),
+          }),
           signal: controller.signal,
         });
 

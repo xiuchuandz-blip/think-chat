@@ -53,10 +53,20 @@ export interface CreateOpenrouterConversationBody {
   systemPrompt?: string | null;
 }
 
+/**
+ * Optional custom OpenAI-compatible provider override. If provided, the server uses these credentials instead of the default integration.
+ */
+export type SendOpenrouterMessageBodyProvider = {
+  baseUrl: string;
+  apiKey: string;
+} | null;
+
 export interface SendOpenrouterMessageBody {
   content: string;
   /** For roundtable mode, which model should respond. Defaults to conversation.model. */
   targetModel?: string;
+  /** Optional custom OpenAI-compatible provider override. If provided, the server uses these credentials instead of the default integration. */
+  provider?: SendOpenrouterMessageBodyProvider;
 }
 
 export interface UpdateOpenrouterMessageBody {

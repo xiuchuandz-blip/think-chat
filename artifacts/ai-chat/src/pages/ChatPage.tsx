@@ -17,10 +17,16 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Input } from "@/components/ui/input";
 import {
   Plus, MessageSquare, Trash2, Send, Loader2, Bot, User, BrainCircuit,
-  Sun, Moon, Image as ImageIcon, ImageOff, Settings2, ChevronDown, ChevronUp,
+  Sun, Moon, Image as ImageIcon, ImageOff, Settings2, Settings, ChevronDown, ChevronUp,
   ChevronsDownUp, ChevronsUpDown, Code2, Type as TypeIcon, Eye, EyeOff, Users,
-  Sparkles, MoreVertical, Copy, Check, FileDown,
+  Sparkles, MoreVertical, Copy, Check, FileDown, Globe,
 } from "lucide-react";
+import { SettingsDialog } from "@/components/SettingsDialog";
+import {
+  type Provider,
+  loadProviders,
+  findProviderForModel,
+} from "@/lib/providers";
 import {
   useUpdateOpenrouterMessage,
   useDeleteOpenrouterMessage,
@@ -34,6 +40,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+  SelectGroup, SelectLabel, SelectSeparator,
 } from "@/components/ui/select";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -200,6 +207,52 @@ export function ChatPage() {
     content.length > 200 || (content.match(/\n/g) || []).length >= 3;
 
   const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
+
+  const [providers, setProviders] = useState<Provider[]>(() => loadProviders());
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const allModels = useMemo(() => {
+    const builtin = MODELS.map((m) => ({
+      id: m.id,
+      name: m.name,
+      providerName: "Replit OpenRouter",
+      providerId: null as string | null,
+    }));
+    const custom = providers.flatMap((p) =>
+      p.models
+        .filter((m) => m.id.trim().length > 0)
+        .map((m) => ({
+          id: m.id,
+          name: m.label?.trim() || m.id,
+          providerName: p.name || "未命名",
+          providerId: p.id,
+        })),
+    );
+    return [...builtin, ...custom];
+  }, [providers]);
+
+  const getModelDisplay = (id: string | null | undefined) => {
+    if (!id) return null;
+    const builtin = getModelMeta(id);
+    if (builtin) return { name: builtin.name, short: builtin.short, contextWindow: builtin.contextWindow };
+    const prov = findProviderForModel(providers, id);
+    if (prov) {
+      const m = prov.models.find((mm) => mm.id === id);
+      const label = m?.label?.trim() || id;
+      return { name: label, short: label, contextWindow: undefined as number | undefined };
+    }
+    return { name: id, short: id, contextWindow: undefined };
+  };
+
+  const getProviderConfigForModel = (
+    modelId: string | null | undefined,
+  ): { baseUrl: string; apiKey: string } | undefined => {
+    if (!modelId) return undefined;
+    const prov = findProviderForModel(providers, modelId);
+    if (!prov) return undefined;
+    if (!prov.baseUrl || !prov.apiKey) return undefined;
+    return { baseUrl: prov.baseUrl, apiKey: prov.apiKey };
+  };
 
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [inputMono, setInputMono] = useState<boolean>(() => {
@@ -477,7 +530,13 @@ export function ChatPage() {
       );
     }
 
-    sendMessage(content, targetConversationId, targetModel ? { targetModel } : undefined);
+    const modelForRequest = targetModel ?? activeConversation?.model ?? selectedModel;
+    const providerCfg = getProviderConfigForModel(modelForRequest);
+
+    sendMessage(content, targetConversationId, {
+      ...(targetModel ? { targetModel } : {}),
+      ...(providerCfg ? { provider: providerCfg } : {}),
+    });
   };
 
   const handleSend = () => handleSendAs();
@@ -648,7 +707,7 @@ export function ChatPage() {
                   </span>
                 ) : (
                   <span className="px-2 py-0.5 rounded-full bg-secondary text-secondary-foreground text-xs flex-shrink-0">
-                    {getModelMeta(activeConversation.model)?.name || activeConversation.model}
+                    {getModelDisplay(activeConversation.model)?.name || activeConversation.model}
                   </span>
                 )}
                 {activeSystemPrompt && (
@@ -733,15 +792,42 @@ export function ChatPage() {
                   <>
                     <span className="text-xs text-muted-foreground">Model</span>
                     <Select value={selectedModel} onValueChange={setSelectedModel}>
-                      <SelectTrigger className="w-[180px] h-8 text-xs" data-testid="select-model">
+                      <SelectTrigger className="w-[220px] h-8 text-xs" data-testid="select-model">
                         <SelectValue placeholder="Select model" />
                       </SelectTrigger>
                       <SelectContent>
-                        {MODELS.map((m) => (
-                          <SelectItem key={m.id} value={m.id} data-testid={`option-model-${m.id}`}>
-                            {m.name}
-                          </SelectItem>
-                        ))}
+                        <SelectGroup>
+                          <SelectLabel className="text-[10px] uppercase tracking-wider text-muted-foreground/70">
+                            Replit OpenRouter
+                          </SelectLabel>
+                          {MODELS.map((m) => (
+                            <SelectItem key={m.id} value={m.id} data-testid={`option-model-${m.id}`}>
+                              {m.name}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                        {providers.map((p) => {
+                          const valid = p.models.filter((m) => m.id.trim().length > 0);
+                          if (valid.length === 0) return null;
+                          return (
+                            <SelectGroup key={p.id}>
+                              <SelectSeparator />
+                              <SelectLabel className="text-[10px] uppercase tracking-wider text-muted-foreground/70 flex items-center gap-1">
+                                <Globe className="w-3 h-3" />
+                                {p.name || "未命名"}
+                              </SelectLabel>
+                              {valid.map((m) => (
+                                <SelectItem
+                                  key={m.rowId}
+                                  value={m.id}
+                                  data-testid={`option-model-${m.id}`}
+                                >
+                                  {m.label?.trim() || m.id}
+                                </SelectItem>
+                              ))}
+                            </SelectGroup>
+                          );
+                        })}
                       </SelectContent>
                     </Select>
                   </>
@@ -752,6 +838,16 @@ export function ChatPage() {
                 )}
               </div>
             )}
+            <Button
+              size="icon"
+              variant="ghost"
+              className="h-7 w-7"
+              onClick={() => setSettingsOpen(true)}
+              data-testid="button-open-settings"
+              title="API 来源设置"
+            >
+              <Settings className="w-4 h-4" />
+            </Button>
           </div>
         </header>
 
@@ -1436,6 +1532,12 @@ export function ChatPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <SettingsDialog
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        onProvidersChange={setProviders}
+      />
     </div>
   );
 }

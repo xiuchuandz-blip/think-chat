@@ -112,6 +112,15 @@ export const SendOpenrouterMessageBody = zod.object({
     .describe(
       "For roundtable mode, which model should respond. Defaults to conversation.model.",
     ),
+  provider: zod
+    .object({
+      baseUrl: zod.string(),
+      apiKey: zod.string(),
+    })
+    .nullish()
+    .describe(
+      "Optional custom OpenAI-compatible provider override. If provided, the server uses these credentials instead of the default integration.",
+    ),
 });
 
 /**

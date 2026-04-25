@@ -16,4 +16,5 @@ export * from "./openrouterConversationWithMessagesMode";
 export * from "./openrouterError";
 export * from "./openrouterMessage";
 export * from "./sendOpenrouterMessageBody";
+export * from "./sendOpenrouterMessageBodyProvider";
 export * from "./updateOpenrouterMessageBody";

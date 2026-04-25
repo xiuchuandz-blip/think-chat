@@ -5,9 +5,12 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { SendOpenrouterMessageBodyProvider } from "./sendOpenrouterMessageBodyProvider";
 
 export interface SendOpenrouterMessageBody {
   content: string;
   /** For roundtable mode, which model should respond. Defaults to conversation.model. */
   targetModel?: string;
+  /** Optional custom OpenAI-compatible provider override. If provided, the server uses these credentials instead of the default integration. */
+  provider?: SendOpenrouterMessageBodyProvider;
 }

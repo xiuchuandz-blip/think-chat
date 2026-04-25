@@ -1,5 +1,6 @@
 import { Router } from "express";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, desc } from "drizzle-orm";
+import OpenAI from "openai";
 import { db } from "@workspace/db";
 import { conversations, messages } from "@workspace/db";
 import { openrouter } from "@workspace/integrations-openrouter-ai";
@@ -25,6 +26,51 @@ const MODEL_LABELS: Record<string, string> = {
 function modelLabel(modelId: string | null | undefined): string {
   if (!modelId) return "AI";
   return MODEL_LABELS[modelId] ?? modelId.split("/").pop() ?? modelId;
+}
+
+// SSRF guard: only allow https (or http to non-private hosts) for user-supplied baseUrls.
+// Prevents the server from being tricked into hitting cloud metadata, localhost, or
+// internal addresses with the user's API key.
+function validateBaseUrl(rawUrl: string): { ok: true; url: URL } | { ok: false; reason: string } {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return { ok: false, reason: "Base URL 不是合法的 URL。" };
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    return { ok: false, reason: "Base URL 仅支持 http(s) 协议。" };
+  }
+  const host = url.hostname.toLowerCase();
+  // Block obvious local/private targets.
+  const blockedHosts = new Set(["localhost", "0.0.0.0", "::", "::1", "metadata.google.internal"]);
+  if (blockedHosts.has(host)) {
+    return { ok: false, reason: "禁止指向本地或元数据主机。" };
+  }
+  // IPv4 private/loopback/link-local ranges.
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (ipv4) {
+    const [a, b] = [parseInt(ipv4[1], 10), parseInt(ipv4[2], 10)];
+    if (
+      a === 10 ||
+      a === 127 ||
+      a === 0 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168)
+    ) {
+      return { ok: false, reason: "禁止指向私有/回环 IP。" };
+    }
+  }
+  // IPv6 loopback / link-local / unique-local.
+  if (host.startsWith("[")) {
+    // bracketed IPv6 — strip brackets
+    const v6 = host.slice(1, -1);
+    if (v6 === "::1" || v6.startsWith("fe80:") || v6.startsWith("fc") || v6.startsWith("fd")) {
+      return { ok: false, reason: "禁止指向私有/回环 IPv6。" };
+    }
+  }
+  return { ok: true, url };
 }
 
 function buildRoundtableSystemPrompt(
@@ -265,7 +311,16 @@ router.post("/openrouter/conversations/:id/messages", async (req, res) => {
   }
 
   const { id } = paramsParsed.data;
-  const { content, targetModel } = bodyParsed.data;
+  const { content, targetModel, provider } = bodyParsed.data;
+
+  // Validate user-supplied custom-provider baseUrl to prevent SSRF.
+  if (provider) {
+    const v = validateBaseUrl(provider.baseUrl);
+    if (!v.ok) {
+      res.status(400).json({ error: `自定义 API 来源无效：${v.reason}` });
+      return;
+    }
+  }
 
   const [convo] = await db
     .select()
@@ -280,15 +335,25 @@ router.post("/openrouter/conversations/:id/messages", async (req, res) => {
   const effectiveTarget =
     targetModel && allowedModels.has(targetModel) ? targetModel : convo.model;
 
-  // Only insert a user message if content is non-empty.
-  // (Empty content lets the user pass the turn to a model without speaking.)
+  // Only insert a user message if content is non-empty AND it isn't an exact duplicate
+  // of the most recent user message (idempotent retry after a failed stream).
   if (content && content.trim().length > 0) {
-    await db.insert(messages).values({
-      conversationId: id,
-      role: "user",
-      content,
-      hidden: false,
-    });
+    const [lastMsg] = await db
+      .select()
+      .from(messages)
+      .where(eq(messages.conversationId, id))
+      .orderBy(desc(messages.createdAt))
+      .limit(1);
+    const isDuplicateRetry =
+      lastMsg && lastMsg.role === "user" && lastMsg.content === content;
+    if (!isDuplicateRetry) {
+      await db.insert(messages).values({
+        conversationId: id,
+        role: "user",
+        content,
+        hidden: false,
+      });
+    }
   }
 
   const history = await db
@@ -305,13 +370,19 @@ router.post("/openrouter/conversations/:id/messages", async (req, res) => {
 
   let fullResponse = "";
 
+  // Choose AI client: custom user-provided OpenAI-compatible endpoint, or default Replit integration.
+  const aiClient = provider
+    ? new OpenAI({ baseURL: provider.baseUrl, apiKey: provider.apiKey })
+    : openrouter;
+  const isOpenRouter = !provider;
+
   try {
-    const stream = await openrouter.chat.completions.create({
+    const stream = await aiClient.chat.completions.create({
       model: effectiveTarget,
       max_tokens: 8192,
       messages: chatMessages,
       stream: true,
-      ...(effectiveTarget.startsWith("anthropic/")
+      ...(isOpenRouter && effectiveTarget.startsWith("anthropic/")
         ? {
             provider: {
               order: ["Anthropic", "AWS Bedrock"],
