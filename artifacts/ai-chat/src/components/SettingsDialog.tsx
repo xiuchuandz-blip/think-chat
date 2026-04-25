@@ -91,25 +91,29 @@ export function SettingsDialog({
     testAbortRef.current = ctrl;
     setTestState({ status: "loading" });
     try {
-      const baseUrl = active.baseUrl.replace(/\/+$/, "");
-      const res = await fetch(`${baseUrl}/models`, {
-        method: "GET",
-        headers: {
-          Authorization: `Bearer ${active.apiKey}`,
-          "Content-Type": "application/json",
-        },
+      const res = await fetch("/api/openrouter/providers/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ baseUrl: active.baseUrl, apiKey: active.apiKey }),
         signal: ctrl.signal,
       });
       const data = await res.json();
-      if (!res.ok) {
-        const msg =
+      if (!res.ok || !data.ok) {
+        const providerStatus: number = data?.providerStatus ?? 0;
+        const rawMsg =
           typeof data?.error === "string"
             ? data.error
-            : data?.error?.message ?? `HTTP ${res.status}`;
-        setTestState({ status: "error", message: msg });
+            : `HTTP ${res.status}`;
+        const hint =
+          providerStatus === 403
+            ? "（该服务可能屏蔽了 Replit 服务器 IP。请手动输入模型 ID。）"
+            : providerStatus === 401
+            ? "（API Key 无效或未授权）"
+            : "";
+        setTestState({ status: "error", message: hint ? `${rawMsg} ${hint}` : rawMsg });
         return;
       }
-      const fetched: { id: string }[] = data.data ?? [];
+      const fetched: { id: string }[] = data.models ?? [];
       const newModels: ProviderModel[] = fetched.map((m) => ({
         rowId: newModelRowId(),
         id: m.id,

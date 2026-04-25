@@ -30,13 +30,21 @@ router.post("/openrouter/providers/test", async (req, res) => {
     return;
   }
   try {
-    const client = new OpenAI({ baseURL: baseUrl.replace(/\/+$/, ""), apiKey });
+    const client = new OpenAI({
+      baseURL: baseUrl.replace(/\/+$/, ""),
+      apiKey,
+      dangerouslyAllowBrowser: false,
+    });
     const response = await client.models.list();
     const models = response.data.map((m) => ({ id: m.id }));
     res.json({ ok: true, models });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    res.status(502).json({ ok: false, error: msg });
+  } catch (err: any) {
+    const status: number = err?.status ?? err?.statusCode ?? 0;
+    const msg: string =
+      err?.message ??
+      err?.error?.message ??
+      String(err);
+    res.status(502).json({ ok: false, error: msg, providerStatus: status });
   }
 });
 
