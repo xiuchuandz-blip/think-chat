@@ -342,7 +342,7 @@ router.get("/openrouter/conversations/:id/export", async (req, res) => {
   res.json(payload);
 });
 
-// ── Import a conversation from portable JSON ───────────────────────────────
+// ── Import a single conversation from portable JSON ────────────────────────
 router.post("/openrouter/conversations/import", async (req, res) => {
   const body = req.body;
   if (!body || body.version !== 1 || !body.conversation || !Array.isArray(body.messages)) {
@@ -380,6 +380,58 @@ router.post("/openrouter/conversations/import", async (req, res) => {
   }
 
   res.status(201).json({ id: newConvo.id, title: newConvo.title });
+});
+
+// ── Bulk import all conversations from a full-DB backup JSON ───────────────
+// Accepts format: { version:1, conversations:[...], messages:[...] }
+// where columns are snake_case (from pg/psql direct export)
+router.post("/openrouter/conversations/bulk-import", async (req, res) => {
+  const body = req.body;
+  if (
+    !body ||
+    body.version !== 1 ||
+    !Array.isArray(body.conversations) ||
+    !Array.isArray(body.messages)
+  ) {
+    res.status(400).json({ error: "Invalid bulk export format" });
+    return;
+  }
+
+  const results: Array<{ oldId: number; newId: number; title: string }> = [];
+
+  for (const conv of body.conversations) {
+    const title = conv.title ?? "Imported";
+    const model = conv.model ?? "google/gemini-3.1-pro-preview";
+    const mode = conv.mode ?? "single";
+    const secondaryModel = conv.secondary_model ?? conv.secondaryModel ?? null;
+    const systemPrompt = conv.system_prompt ?? conv.systemPrompt ?? null;
+
+    const [newConvo] = await db
+      .insert(conversations)
+      .values({ title, model, secondaryModel, mode, systemPrompt })
+      .returning();
+
+    const convMsgs = body.messages.filter(
+      (m: { conversation_id?: number; conversationId?: number }) =>
+        (m.conversation_id ?? m.conversationId) === conv.id,
+    );
+
+    if (convMsgs.length > 0) {
+      await db.insert(messages).values(
+        convMsgs.map((m: { role: string; content: string; model?: string | null; hidden?: boolean }) => ({
+          conversationId: newConvo.id,
+          role: m.role,
+          content: m.content,
+          model: m.model ?? null,
+          hidden: m.hidden ?? false,
+        })),
+      );
+    }
+
+    results.push({ oldId: conv.id, newId: newConvo.id, title });
+  }
+
+  res.status(201).json({ imported: results.length, conversations: results });
 });
 
 router.get("/openrouter/conversations/:id/messages", async (req, res) => {

@@ -410,6 +410,29 @@ export function ChatPage() {
     },
   });
 
+  const handleBulkImport = async (parsed: { version: 1; conversations: unknown[]; messages: unknown[] }) => {
+    try {
+      const res = await fetch("/api/openrouter/conversations/bulk-import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(parsed),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const result = await res.json() as { imported: number };
+      queryClient.invalidateQueries({ queryKey: getListOpenrouterConversationsQueryKey() });
+      setImportOpen(false);
+      setImportText("");
+      setImportError(null);
+      // Navigate to first imported conversation
+      if (result.imported > 0) {
+        // Refresh sidebar to show new conversations
+        await queryClient.refetchQueries({ queryKey: getListOpenrouterConversationsQueryKey() });
+      }
+    } catch {
+      setImportError("批量导入失败，请检查 JSON 格式。");
+    }
+  };
+
   const { sendMessage, isStreaming, streamedContent, streamingModel, streamError, clearError } = useChatStream();
 
   const updateMessage = useUpdateOpenrouterMessage({
@@ -1691,15 +1714,27 @@ export function ChatPage() {
 
             {importText && (() => {
               try {
-                const parsed = JSON.parse(importText) as ConversationExportPayload;
-                if (parsed.version !== 1 || !parsed.conversation || !Array.isArray(parsed.messages)) {
-                  return <p className="text-xs text-destructive">格式不正确，请检查是否为完整导出文件。</p>;
+                const parsed = JSON.parse(importText);
+                if (parsed.version !== 1) {
+                  return <p className="text-xs text-destructive">格式不正确，缺少 version 字段。</p>;
                 }
-                return (
-                  <p className="text-xs text-emerald-600 dark:text-emerald-400">
-                    ✓ 检测到 "{parsed.conversation.title}"，共 {parsed.messages.length} 条消息（{parsed.conversation.mode} 模式）
-                  </p>
-                );
+                // Bulk format: { conversations: [...], messages: [...] }
+                if (Array.isArray(parsed.conversations) && Array.isArray(parsed.messages)) {
+                  return (
+                    <p className="text-xs text-emerald-600 dark:text-emerald-400">
+                      ✓ 检测到完整数据库备份：{parsed.conversations.length} 个对话，共 {parsed.messages.length} 条消息，将全部导入。
+                    </p>
+                  );
+                }
+                // Single format: { conversation: {...}, messages: [...] }
+                if (parsed.conversation && Array.isArray(parsed.messages)) {
+                  return (
+                    <p className="text-xs text-emerald-600 dark:text-emerald-400">
+                      ✓ 检测到 "{parsed.conversation.title}"，共 {parsed.messages.length} 条消息（{parsed.conversation.mode} 模式）
+                    </p>
+                  );
+                }
+                return <p className="text-xs text-destructive">格式不正确，请检查是否为完整导出文件。</p>;
               } catch {
                 return <p className="text-xs text-destructive">JSON 解析失败，请检查格式。</p>;
               }
@@ -1714,8 +1749,14 @@ export function ChatPage() {
               disabled={!importText.trim() || importConversation.isPending}
               onClick={() => {
                 try {
-                  const parsed = JSON.parse(importText) as ConversationExportPayload;
-                  importConversation.mutate({ data: parsed });
+                  const parsed = JSON.parse(importText);
+                  // Bulk format
+                  if (Array.isArray(parsed.conversations) && Array.isArray(parsed.messages)) {
+                    handleBulkImport(parsed);
+                  } else {
+                    // Single format
+                    importConversation.mutate({ data: parsed as ConversationExportPayload });
+                  }
                 } catch {
                   setImportError("JSON 解析失败，请检查格式。");
                 }
