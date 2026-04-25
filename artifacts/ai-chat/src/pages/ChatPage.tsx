@@ -946,10 +946,8 @@ export function ChatPage() {
                           }
                         }}
                       >
-                        <SelectTrigger className="h-6 w-auto px-2 text-xs border-dashed" asChild>
-                          <button type="button" className="inline-flex items-center gap-1 h-6 px-2 text-xs border border-dashed border-border rounded-full text-muted-foreground hover:text-foreground hover:border-foreground/30 transition-colors">
-                            <Plus className="w-3 h-3" /> 添加模型
-                          </button>
+                        <SelectTrigger className="inline-flex items-center gap-1 h-6 px-2 text-xs border border-dashed border-border rounded-full text-muted-foreground hover:text-foreground hover:border-foreground/30 transition-colors w-auto [&>svg]:hidden">
+                          <Plus className="w-3 h-3" /> 添加模型
                         </SelectTrigger>
                         <SelectContent>
                           {allModels.filter((m) => !roundtableModels.includes(m.id)).map((m) => (
@@ -1663,10 +1661,8 @@ export function ChatPage() {
                 })}
                 {draftModels.length < 5 && (
                   <Select value="" onValueChange={(v) => { if (v && !draftModels.includes(v)) setDraftModels((m) => [...m, v]); }}>
-                    <SelectTrigger className="h-6 w-auto px-2 text-xs border-dashed" asChild>
-                      <button type="button" className="inline-flex items-center gap-1 h-6 px-2 text-xs border border-dashed border-border rounded-full text-muted-foreground hover:text-foreground hover:border-foreground/30 transition-colors">
-                        <Plus className="w-3 h-3" /> 添加模型
-                      </button>
+                    <SelectTrigger className="inline-flex items-center gap-1 h-6 px-2 text-xs border border-dashed border-border rounded-full text-muted-foreground hover:text-foreground hover:border-foreground/30 transition-colors w-auto [&>svg]:hidden">
+                      <Plus className="w-3 h-3" /> 添加模型
                     </SelectTrigger>
                     <SelectContent>
                       {allModels.filter((m) => !draftModels.includes(m.id)).map((m) => (
