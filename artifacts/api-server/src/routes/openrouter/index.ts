@@ -307,6 +307,81 @@ router.delete("/openrouter/conversations/:id", async (req, res) => {
   res.status(204).end();
 });
 
+// ── Export a full conversation as portable JSON ────────────────────────────
+router.get("/openrouter/conversations/:id/export", async (req, res) => {
+  const id = parseInt(req.params.id);
+  if (isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
+
+  const [convo] = await db.select().from(conversations).where(eq(conversations.id, id));
+  if (!convo) { res.status(404).json({ error: "Conversation not found" }); return; }
+
+  const msgs = await db
+    .select()
+    .from(messages)
+    .where(eq(messages.conversationId, id))
+    .orderBy(messages.createdAt);
+
+  const payload = {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    conversation: {
+      title: convo.title,
+      model: convo.model,
+      secondaryModel: convo.secondaryModel ?? null,
+      mode: convo.mode,
+      systemPrompt: convo.systemPrompt ?? null,
+    },
+    messages: msgs.map((m) => ({
+      role: m.role,
+      content: m.content,
+      model: m.model ?? null,
+      hidden: m.hidden,
+    })),
+  };
+
+  res.json(payload);
+});
+
+// ── Import a conversation from portable JSON ───────────────────────────────
+router.post("/openrouter/conversations/import", async (req, res) => {
+  const body = req.body;
+  if (!body || body.version !== 1 || !body.conversation || !Array.isArray(body.messages)) {
+    res.status(400).json({ error: "Invalid export format" });
+    return;
+  }
+
+  const conv = body.conversation;
+  if (!conv.title || !conv.model || !conv.mode) {
+    res.status(400).json({ error: "Missing required conversation fields" });
+    return;
+  }
+
+  const [newConvo] = await db
+    .insert(conversations)
+    .values({
+      title: conv.title,
+      model: conv.model,
+      secondaryModel: conv.secondaryModel ?? null,
+      mode: conv.mode,
+      systemPrompt: conv.systemPrompt ?? null,
+    })
+    .returning();
+
+  if (body.messages.length > 0) {
+    await db.insert(messages).values(
+      body.messages.map((m: { role: string; content: string; model?: string | null; hidden?: boolean }) => ({
+        conversationId: newConvo.id,
+        role: m.role,
+        content: m.content,
+        model: m.model ?? null,
+        hidden: m.hidden ?? false,
+      })),
+    );
+  }
+
+  res.status(201).json({ id: newConvo.id, title: newConvo.title });
+});
+
 router.get("/openrouter/conversations/:id/messages", async (req, res) => {
   const parsed = ListOpenrouterMessagesParams.safeParse({
     id: parseInt(req.params.id),

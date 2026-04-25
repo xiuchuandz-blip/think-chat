@@ -533,6 +533,126 @@ export const usePatchOpenrouterConversation = <
   return useMutation(getPatchOpenrouterConversationMutationOptions(options));
 };
 
+// ── Export conversation ────────────────────────────────────────────────────
+
+export type ConversationExportPayload = {
+  version: 1;
+  exportedAt: string;
+  conversation: {
+    title: string;
+    model: string;
+    secondaryModel: string | null;
+    mode: string;
+    systemPrompt: string | null;
+  };
+  messages: Array<{
+    role: string;
+    content: string;
+    model: string | null;
+    hidden: boolean;
+  }>;
+};
+
+export const getExportOpenrouterConversationUrl = (id: number) =>
+  `/api/openrouter/conversations/${id}/export`;
+
+export const exportOpenrouterConversation = async (
+  id: number,
+  options?: RequestInit,
+): Promise<ConversationExportPayload> =>
+  customFetch<ConversationExportPayload>(getExportOpenrouterConversationUrl(id), {
+    ...options,
+    method: "GET",
+  });
+
+export const getExportOpenrouterConversationQueryKey = (id: number) =>
+  [`/api/openrouter/conversations/${id}/export`] as const;
+
+export function useExportOpenrouterConversation<
+  TData = Awaited<ReturnType<typeof exportOpenrouterConversation>>,
+  TError = ErrorType<OpenrouterError>,
+>(
+  id: number,
+  options?: {
+    query?: UseQueryOptions<Awaited<ReturnType<typeof exportOpenrouterConversation>>, TError, TData>;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+  const queryKey = queryOptions?.queryKey ?? getExportOpenrouterConversationQueryKey(id);
+  const queryFn = () => exportOpenrouterConversation(id, requestOptions);
+  const query = useQuery({ queryKey, queryFn, enabled: !!id, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof exportOpenrouterConversation>>,
+    TError,
+    TData
+  >) as UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  query.queryKey = queryKey;
+  return query;
+}
+
+// ── Import conversation ────────────────────────────────────────────────────
+
+export const importOpenrouterConversation = async (
+  data: ConversationExportPayload,
+  options?: RequestInit,
+): Promise<{ id: number; title: string }> =>
+  customFetch<{ id: number; title: string }>(`/api/openrouter/conversations/import`, {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(options?.headers ?? {}) },
+    body: JSON.stringify(data),
+  });
+
+export const getImportOpenrouterConversationMutationOptions = <
+  TError = ErrorType<OpenrouterError>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof importOpenrouterConversation>>,
+    TError,
+    { data: ConversationExportPayload },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof importOpenrouterConversation>>,
+  TError,
+  { data: ConversationExportPayload },
+  TContext
+> => {
+  const mutationKey = ["importOpenrouterConversation"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof importOpenrouterConversation>>,
+    { data: ConversationExportPayload }
+  > = (props) => importOpenrouterConversation(props.data, requestOptions);
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export const useImportOpenrouterConversation = <
+  TError = ErrorType<OpenrouterError>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof importOpenrouterConversation>>,
+    TError,
+    { data: ConversationExportPayload },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof importOpenrouterConversation>>,
+  TError,
+  { data: ConversationExportPayload },
+  TContext
+> => useMutation(getImportOpenrouterConversationMutationOptions(options));
+
 /**
  * @summary List messages in a conversation
  */

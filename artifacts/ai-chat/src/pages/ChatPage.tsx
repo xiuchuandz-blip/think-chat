@@ -5,11 +5,13 @@ import {
   useCreateOpenrouterConversation,
   useDeleteOpenrouterConversation,
   usePatchOpenrouterConversation,
+  useImportOpenrouterConversation,
   useListOpenrouterMessages,
   getListOpenrouterConversationsQueryKey,
   getListOpenrouterMessagesQueryKey,
   getGetOpenrouterConversationQueryKey,
   useGetOpenrouterConversation,
+  type ConversationExportPayload,
 } from "@workspace/api-client-react";
 import { useChatStream } from "@/hooks/useChatStream";
 import { useTheme } from "@/hooks/useTheme";
@@ -193,6 +195,10 @@ export function ChatPage() {
   const [roundtableModels, setRoundtableModels] = useState<string[]>([MODELS[0].id, MODELS[1]?.id ?? MODELS[0].id]);
   const [changingModelOpen, setChangingModelOpen] = useState(false);
   const [draftModels, setDraftModels] = useState<string[]>([]);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importText, setImportText] = useState("");
+  const [importError, setImportError] = useState<string | null>(null);
+  const importFileRef = useRef<HTMLInputElement>(null);
   const [systemPrompt, setSystemPrompt] = useState("");
   const [showSystemPrompt, setShowSystemPrompt] = useState(false);
   const [systemPresets, setSystemPresets] = useState<SystemPreset[]>(() => loadSystemPresets());
@@ -391,6 +397,19 @@ export function ChatPage() {
     },
   });
 
+  const importConversation = useImportOpenrouterConversation({
+    mutation: {
+      onSuccess: (data) => {
+        queryClient.invalidateQueries({ queryKey: getListOpenrouterConversationsQueryKey() });
+        setActiveConversationId(data.id);
+        setImportOpen(false);
+        setImportText("");
+        setImportError(null);
+      },
+      onError: () => setImportError("导入失败，请检查 JSON 格式是否正确。"),
+    },
+  });
+
   const { sendMessage, isStreaming, streamedContent, streamingModel, streamError, clearError } = useChatStream();
 
   const updateMessage = useUpdateOpenrouterMessage({
@@ -438,6 +457,23 @@ export function ChatPage() {
           : (m.model && getModelMeta(m.model)?.short) || "Assistant";
       const tag = m.hidden ? " _(hidden from context)_" : "";
     return `### ${label}${tag}\n\n${m.content}\n`;
+  };
+
+  const downloadConversationJson = async () => {
+    if (!activeConversationId) return;
+    try {
+      const data = await fetch(`/api/openrouter/conversations/${activeConversationId}/export`);
+      const json = await data.json() as ConversationExportPayload;
+      const blob = new Blob([JSON.stringify(json, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `chat-${json.conversation.title.replace(/[^a-z0-9\u4e00-\u9fa5]/gi, "-").slice(0, 40)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      // silently ignore
+    }
   };
 
   const buildAllMarkdown = (): string => {
@@ -678,27 +714,56 @@ export function ChatPage() {
           )}
         </ScrollArea>
 
-        <div className="p-3 border-t border-border flex items-center justify-between gap-2">
+        <div className="p-3 border-t border-border flex flex-col gap-1.5">
+          <div className="flex items-center gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={toggleTheme}
+              className="flex-1 justify-start text-xs"
+              data-testid="button-toggle-theme"
+            >
+              {theme === "dark" ? <Sun className="w-4 h-4 mr-2" /> : <Moon className="w-4 h-4 mr-2" />}
+              {theme === "dark" ? "Light" : "Dark"}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setBackground(background === "ink" ? "none" : "ink")}
+              className="flex-1 justify-start text-xs"
+              data-testid="button-toggle-bg"
+            >
+              {background === "ink" ? <ImageOff className="w-4 h-4 mr-2" /> : <ImageIcon className="w-4 h-4 mr-2" />}
+              {background === "ink" ? "Plain" : "Ink"}
+            </Button>
+          </div>
           <Button
             variant="ghost"
             size="sm"
-            onClick={toggleTheme}
-            className="flex-1 justify-start text-xs"
-            data-testid="button-toggle-theme"
+            onClick={() => { setImportText(""); setImportError(null); setImportOpen(true); }}
+            className="w-full justify-start text-xs text-muted-foreground hover:text-foreground"
           >
-            {theme === "dark" ? <Sun className="w-4 h-4 mr-2" /> : <Moon className="w-4 h-4 mr-2" />}
-            {theme === "dark" ? "Light" : "Dark"}
+            <FileDown className="w-4 h-4 mr-2 rotate-180" />
+            导入对话 JSON
           </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setBackground(background === "ink" ? "none" : "ink")}
-            className="flex-1 justify-start text-xs"
-            data-testid="button-toggle-bg"
-          >
-            {background === "ink" ? <ImageOff className="w-4 h-4 mr-2" /> : <ImageIcon className="w-4 h-4 mr-2" />}
-            {background === "ink" ? "Plain" : "Ink"}
-          </Button>
+          {/* Hidden file input */}
+          <input
+            ref={importFileRef}
+            type="file"
+            accept=".json,application/json"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              const reader = new FileReader();
+              reader.onload = (ev) => {
+                setImportText((ev.target?.result as string) ?? "");
+                setImportError(null);
+              };
+              reader.readAsText(file);
+              e.target.value = "";
+            }}
+          />
         </div>
       </div>
 
@@ -770,6 +835,16 @@ export function ChatPage() {
                     <FileDown className="w-3.5 h-3.5" />
                   )}
                   {copiedId === "all" ? "已复制" : "导出 Markdown"}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 text-xs gap-1.5"
+                  onClick={downloadConversationJson}
+                  title="下载完整对话 JSON，可导入到另一个相同项目"
+                >
+                  <FileDown className="w-3.5 h-3.5" />
+                  导出 JSON
                 </Button>
                 {/* Token badge — one per roundtable model, one for single mode */}
                 {(isRoundtable ? rtModels : [activeConversation?.model ?? ""]).map((mId, i) => {
@@ -1581,6 +1656,73 @@ export function ChatPage() {
               ) : (
                 "删除"
               )}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* ─── Import Conversation Dialog ─── */}
+      <AlertDialog open={importOpen} onOpenChange={setImportOpen}>
+        <AlertDialogContent className="max-w-lg">
+          <AlertDialogHeader>
+            <AlertDialogTitle>导入对话</AlertDialogTitle>
+            <AlertDialogDescription>
+              粘贴从同一项目导出的 JSON，或选择本地 .json 文件，即可完整还原对话记录（含角色、模型、隐藏状态）。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+
+          <div className="space-y-3 py-1">
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1.5 text-xs"
+              onClick={() => importFileRef.current?.click()}
+            >
+              <FileDown className="w-3.5 h-3.5 rotate-180" />
+              选择 JSON 文件
+            </Button>
+
+            <textarea
+              className="w-full h-40 rounded-md border border-border bg-muted/30 px-3 py-2 text-xs font-mono resize-none focus:outline-none focus:ring-1 focus:ring-ring placeholder:text-muted-foreground/50"
+              placeholder='粘贴 JSON 内容（格式：{ "version": 1, "conversation": {...}, "messages": [...] }）'
+              value={importText}
+              onChange={(e) => { setImportText(e.target.value); setImportError(null); }}
+            />
+
+            {importText && (() => {
+              try {
+                const parsed = JSON.parse(importText) as ConversationExportPayload;
+                if (parsed.version !== 1 || !parsed.conversation || !Array.isArray(parsed.messages)) {
+                  return <p className="text-xs text-destructive">格式不正确，请检查是否为完整导出文件。</p>;
+                }
+                return (
+                  <p className="text-xs text-emerald-600 dark:text-emerald-400">
+                    ✓ 检测到 "{parsed.conversation.title}"，共 {parsed.messages.length} 条消息（{parsed.conversation.mode} 模式）
+                  </p>
+                );
+              } catch {
+                return <p className="text-xs text-destructive">JSON 解析失败，请检查格式。</p>;
+              }
+            })()}
+
+            {importError && <p className="text-xs text-destructive">{importError}</p>}
+          </div>
+
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={() => { setImportText(""); setImportError(null); }}>取消</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={!importText.trim() || importConversation.isPending}
+              onClick={() => {
+                try {
+                  const parsed = JSON.parse(importText) as ConversationExportPayload;
+                  importConversation.mutate({ data: parsed });
+                } catch {
+                  setImportError("JSON 解析失败，请检查格式。");
+                }
+              }}
+            >
+              {importConversation.isPending ? <Loader2 className="w-4 h-4 animate-spin mr-1" /> : null}
+              导入
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
