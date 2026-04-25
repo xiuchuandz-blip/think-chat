@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -11,7 +11,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { CheckCircle2, Loader2, Plus, Trash2, ChevronRight, Eye, EyeOff, XCircle } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronRight, Eye, EyeOff, Loader2, Plus, Trash2, XCircle } from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   type Provider,
   type ProviderModel,
@@ -43,6 +45,9 @@ export function SettingsDialog({
   const [showKey, setShowKey] = useState(false);
   const [testState, setTestState] = useState<TestState>({ status: "idle" });
   const testAbortRef = useRef<AbortController | null>(null);
+  const [modelPopoverOpen, setModelPopoverOpen] = useState(false);
+  const [modelSearch, setModelSearch] = useState("");
+  const [newModelId, setNewModelId] = useState("");
 
   useEffect(() => {
     if (open) {
@@ -65,7 +70,19 @@ export function SettingsDialog({
   const switchActive = (id: string) => {
     setActiveId(id);
     setTestState({ status: "idle" });
+    setModelSearch("");
+    setModelPopoverOpen(false);
+    setNewModelId("");
   };
+
+  const filteredModels = useMemo(() => {
+    if (!active) return [];
+    const q = modelSearch.trim().toLowerCase();
+    if (!q) return active.models;
+    return active.models.filter((m) => m.id.toLowerCase().includes(q));
+  }, [active, modelSearch]);
+
+  const selectedCount = active?.models.filter((m) => m.selected !== false).length ?? 0;
 
   const testConnection = async () => {
     if (!active) return;
@@ -97,6 +114,7 @@ export function SettingsDialog({
         rowId: newModelRowId(),
         id: m.id,
         label: "",
+        selected: false,
       }));
       updateActive({ models: newModels });
       setTestState({ status: "success", count: newModels.length });
@@ -138,11 +156,12 @@ export function SettingsDialog({
     updateActive({ models: newModels });
   };
 
-  const addModel = () => {
-    if (!active) return;
+  const addManualModel = () => {
+    if (!active || !newModelId.trim()) return;
     updateActive({
-      models: [...active.models, { rowId: newModelRowId(), id: "", label: "" }],
+      models: [...active.models, { rowId: newModelRowId(), id: newModelId.trim(), label: "", selected: true }],
     });
+    setNewModelId("");
   };
 
   const removeModel = (rowId: string) => {
@@ -292,7 +311,7 @@ export function SettingsDialog({
                   {testState.status === "success" && (
                     <span className="flex items-center gap-1 text-xs text-green-500">
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      成功，已拉取 {testState.count} 个模型
+                      已拉取 {testState.count} 个，请在下方勾选要使用的模型
                     </span>
                   )}
                   {testState.status === "error" && (
@@ -303,66 +322,109 @@ export function SettingsDialog({
                   )}
                 </div>
 
-                <div className="pt-2 border-t border-border">
-                  <div className="flex items-center justify-between mb-2">
-                    <h3 className="text-sm font-medium">可用模型</h3>
-                    <Button
-                      onClick={addModel}
-                      size="sm"
-                      variant="outline"
-                      className="h-8"
-                      data-testid="button-add-model"
-                    >
-                      <Plus className="w-3.5 h-3.5 mr-1" />
-                      添加模型
-                    </Button>
+                <div className="pt-2 border-t border-border space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-medium">
+                      可用模型
+                      {active.models.length > 0 && (
+                        <span className="ml-2 text-xs font-normal text-muted-foreground">
+                          已选 {selectedCount} / 共 {active.models.length}
+                        </span>
+                      )}
+                    </h3>
                   </div>
+
                   {active.models.length === 0 ? (
-                    <div className="text-xs text-muted-foreground py-3 text-center">
-                      还没有模型。点上方「添加模型」加入要使用的模型 ID。
+                    <div className="text-xs text-muted-foreground py-2 text-center">
+                      点上方「测试连接 & 拉取模型」自动获取，或手动添加。
                     </div>
                   ) : (
-                    <div className="space-y-2">
-                      {active.models.map((m, idx) => (
-                        <div
-                          key={m.rowId}
-                          className="flex items-center gap-2"
-                          data-testid={`model-row-${idx}`}
+                    <Popover open={modelPopoverOpen} onOpenChange={setModelPopoverOpen}>
+                      <PopoverTrigger asChild>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="w-full justify-between text-xs h-8"
+                          data-testid="button-model-picker"
                         >
+                          <span className="truncate">
+                            {selectedCount === 0
+                              ? "点击勾选要使用的模型"
+                              : active.models
+                                  .filter((m) => m.selected !== false)
+                                  .slice(0, 3)
+                                  .map((m) => m.id)
+                                  .join("、") + (selectedCount > 3 ? ` 等 ${selectedCount} 个` : "")}
+                          </span>
+                          <ChevronDown className="w-3.5 h-3.5 ml-2 flex-shrink-0 opacity-60" />
+                        </Button>
+                      </PopoverTrigger>
+                      <PopoverContent className="w-[340px] p-0" align="start" data-testid="model-popover">
+                        <div className="px-3 py-2 border-b">
                           <Input
-                            value={m.id}
-                            onChange={(e) =>
-                              updateModel(m.rowId, { id: e.target.value })
-                            }
-                            placeholder="模型 ID（例如 gpt-4o-mini）"
-                            className="flex-1 text-xs font-mono"
-                            data-testid={`input-model-id-${idx}`}
+                            placeholder="搜索模型 ID..."
+                            value={modelSearch}
+                            onChange={(e) => setModelSearch(e.target.value)}
+                            className="h-7 text-xs"
                           />
+                        </div>
+                        <ScrollArea className="h-52">
+                          <div className="px-1 py-1 space-y-0.5">
+                            {filteredModels.length === 0 ? (
+                              <div className="py-4 text-center text-xs text-muted-foreground">无匹配模型</div>
+                            ) : (
+                              filteredModels.map((m) => (
+                                <div
+                                  key={m.rowId}
+                                  className="group flex items-center gap-2 px-2 py-1.5 rounded hover:bg-muted/50"
+                                >
+                                  <Checkbox
+                                    id={`mc-${m.rowId}`}
+                                    checked={m.selected !== false}
+                                    onCheckedChange={(checked) =>
+                                      updateModel(m.rowId, { selected: !!checked })
+                                    }
+                                  />
+                                  <label
+                                    htmlFor={`mc-${m.rowId}`}
+                                    className="text-xs font-mono flex-1 truncate cursor-pointer"
+                                  >
+                                    {m.id || "(空)"}
+                                  </label>
+                                  <Button
+                                    onClick={() => removeModel(m.rowId)}
+                                    size="icon"
+                                    variant="ghost"
+                                    className="h-5 w-5 flex-shrink-0 opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-destructive"
+                                    title="删除"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </Button>
+                                </div>
+                              ))
+                            )}
+                          </div>
+                        </ScrollArea>
+                        <div className="px-3 py-2 border-t flex gap-2">
                           <Input
-                            value={m.label}
-                            onChange={(e) =>
-                              updateModel(m.rowId, { label: e.target.value })
-                            }
-                            placeholder="显示名"
-                            className="w-32 text-xs"
-                            data-testid={`input-model-label-${idx}`}
+                            placeholder="手动输入模型 ID..."
+                            value={newModelId}
+                            onChange={(e) => setNewModelId(e.target.value)}
+                            onKeyDown={(e) => e.key === "Enter" && addManualModel()}
+                            className="h-7 text-xs flex-1 font-mono"
                           />
                           <Button
-                            onClick={() => removeModel(m.rowId)}
-                            size="icon"
-                            variant="ghost"
-                            className="h-9 w-9 text-muted-foreground hover:text-destructive flex-shrink-0"
-                            title="删除此模型"
-                            data-testid={`button-remove-model-${idx}`}
+                            onClick={addManualModel}
+                            disabled={!newModelId.trim()}
+                            size="sm"
+                            className="h-7 text-xs px-3"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Plus className="w-3 h-3 mr-1" />
+                            添加
                           </Button>
                         </div>
-                      ))}
-                      <p className="text-xs text-muted-foreground pt-1">
-                        模型 ID 必须与该服务实际支持的名称一致；显示名仅用于下拉框显示。
-                      </p>
-                    </div>
+                      </PopoverContent>
+                    </Popover>
                   )}
                 </div>
               </div>

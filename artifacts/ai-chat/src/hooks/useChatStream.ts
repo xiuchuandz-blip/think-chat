@@ -90,6 +90,10 @@ export function useChatStream({ onFinish, onError }: UseChatStreamOptions = {}) 
                   if (data.content) {
                     setStreamedContent((prev) => prev + data.content);
                   }
+                  if (data.error) {
+                    setStreamError(data.error);
+                    done = true;
+                  }
                   if (data.done) {
                     if (data.model) finishedModel = data.model;
                     done = true;

@@ -2,6 +2,7 @@ export type ProviderModel = {
   rowId: string;
   id: string;
   label: string;
+  selected?: boolean;
 };
 
 export type Provider = {
@@ -49,6 +50,7 @@ export function loadProviders(): Provider[] {
             rowId: typeof m?.rowId === "string" && m.rowId ? m.rowId : newModelRowId(),
             id: typeof m?.id === "string" ? m.id : "",
             label: typeof m?.label === "string" ? m.label : "",
+            selected: typeof m?.selected === "boolean" ? m.selected : undefined,
           })),
         }),
       );

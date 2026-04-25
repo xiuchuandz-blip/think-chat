@@ -220,7 +220,7 @@ export function ChatPage() {
     }));
     const custom = providers.flatMap((p) =>
       p.models
-        .filter((m) => m.id.trim().length > 0)
+        .filter((m) => m.id.trim().length > 0 && m.selected !== false)
         .map((m) => ({
           id: m.id,
           name: m.label?.trim() || m.id,
@@ -807,7 +807,7 @@ export function ChatPage() {
                           ))}
                         </SelectGroup>
                         {providers.map((p) => {
-                          const valid = p.models.filter((m) => m.id.trim().length > 0);
+                          const valid = p.models.filter((m) => m.id.trim().length > 0 && m.selected !== false);
                           if (valid.length === 0) return null;
                           return (
                             <SelectGroup key={p.id}>
