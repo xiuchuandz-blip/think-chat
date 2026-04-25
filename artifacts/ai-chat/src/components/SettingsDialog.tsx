@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Plus, Trash2, ChevronRight, Eye, EyeOff } from "lucide-react";
+import { CheckCircle2, Loader2, Plus, Trash2, ChevronRight, Eye, EyeOff, XCircle } from "lucide-react";
 import {
   type Provider,
   type ProviderModel,
@@ -20,6 +20,12 @@ import {
   newProviderId,
   newModelRowId,
 } from "@/lib/providers";
+
+type TestState =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "success"; count: number }
+  | { status: "error"; message: string };
 
 interface SettingsDialogProps {
   open: boolean;
@@ -35,6 +41,8 @@ export function SettingsDialog({
   const [providers, setProviders] = useState<Provider[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [showKey, setShowKey] = useState(false);
+  const [testState, setTestState] = useState<TestState>({ status: "idle" });
+  const testAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -42,6 +50,7 @@ export function SettingsDialog({
       setProviders(loaded);
       setActiveId(loaded[0]?.id ?? null);
       setShowKey(false);
+      setTestState({ status: "idle" });
     }
   }, [open]);
 
@@ -52,6 +61,43 @@ export function SettingsDialog({
   };
 
   const active = providers.find((p) => p.id === activeId) ?? null;
+
+  const switchActive = (id: string) => {
+    setActiveId(id);
+    setTestState({ status: "idle" });
+  };
+
+  const testConnection = async () => {
+    if (!active) return;
+    testAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    testAbortRef.current = ctrl;
+    setTestState({ status: "loading" });
+    try {
+      const res = await fetch("/api/openrouter/providers/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ baseUrl: active.baseUrl, apiKey: active.apiKey }),
+        signal: ctrl.signal,
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setTestState({ status: "error", message: data.error ?? `HTTP ${res.status}` });
+        return;
+      }
+      const fetched: { id: string }[] = data.models ?? [];
+      const newModels: ProviderModel[] = fetched.map((m) => ({
+        rowId: newModelRowId(),
+        id: m.id,
+        label: "",
+      }));
+      updateActive({ models: newModels });
+      setTestState({ status: "success", count: newModels.length });
+    } catch (err) {
+      if ((err as Error).name === "AbortError") return;
+      setTestState({ status: "error", message: (err as Error).message ?? "网络错误" });
+    }
+  };
 
   const addProvider = () => {
     const newP: Provider = {
@@ -122,7 +168,7 @@ export function SettingsDialog({
                 {providers.map((p) => (
                   <div
                     key={p.id}
-                    onClick={() => setActiveId(p.id)}
+                    onClick={() => switchActive(p.id)}
                     className={`group flex items-center gap-1.5 px-2 py-1.5 rounded-md cursor-pointer text-sm ${
                       activeId === p.id
                         ? "bg-accent text-accent-foreground"
@@ -187,7 +233,7 @@ export function SettingsDialog({
                   <Input
                     id="prov-url"
                     value={active.baseUrl}
-                    onChange={(e) => updateActive({ baseUrl: e.target.value })}
+                    onChange={(e) => { updateActive({ baseUrl: e.target.value }); setTestState({ status: "idle" }); }}
                     placeholder="https://api.openai.com/v1"
                     data-testid="input-provider-baseurl"
                   />
@@ -203,7 +249,7 @@ export function SettingsDialog({
                       id="prov-key"
                       type={showKey ? "text" : "password"}
                       value={active.apiKey}
-                      onChange={(e) => updateActive({ apiKey: e.target.value })}
+                      onChange={(e) => { updateActive({ apiKey: e.target.value }); setTestState({ status: "idle" }); }}
                       placeholder="sk-..."
                       data-testid="input-provider-apikey"
                       className="pr-10"
@@ -221,6 +267,33 @@ export function SettingsDialog({
                       )}
                     </button>
                   </div>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <Button
+                    onClick={testConnection}
+                    disabled={testState.status === "loading" || !active.baseUrl || !active.apiKey}
+                    size="sm"
+                    variant="outline"
+                    data-testid="button-test-connection"
+                  >
+                    {testState.status === "loading" ? (
+                      <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                    ) : null}
+                    测试连接 &amp; 拉取模型
+                  </Button>
+                  {testState.status === "success" && (
+                    <span className="flex items-center gap-1 text-xs text-green-500">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      成功，已拉取 {testState.count} 个模型
+                    </span>
+                  )}
+                  {testState.status === "error" && (
+                    <span className="flex items-center gap-1 text-xs text-destructive">
+                      <XCircle className="w-3.5 h-3.5" />
+                      {testState.message}
+                    </span>
+                  )}
                 </div>
 
                 <div className="pt-2 border-t border-border">

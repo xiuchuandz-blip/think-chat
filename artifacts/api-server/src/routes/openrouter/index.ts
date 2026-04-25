@@ -18,6 +18,28 @@ import {
 
 const router = Router();
 
+// Test an external provider connection and fetch its model list
+router.post("/openrouter/providers/test", async (req, res) => {
+  const { baseUrl, apiKey } = req.body ?? {};
+  if (!baseUrl || typeof baseUrl !== "string") {
+    res.status(400).json({ error: "baseUrl is required" });
+    return;
+  }
+  if (!apiKey || typeof apiKey !== "string") {
+    res.status(400).json({ error: "apiKey is required" });
+    return;
+  }
+  try {
+    const client = new OpenAI({ baseURL: baseUrl.replace(/\/+$/, ""), apiKey });
+    const response = await client.models.list();
+    const models = response.data.map((m) => ({ id: m.id }));
+    res.json({ ok: true, models });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(502).json({ ok: false, error: msg });
+  }
+});
+
 const MODEL_LABELS: Record<string, string> = {
   "google/gemini-3.1-pro-preview": "Gemini",
   "anthropic/claude-opus-4.6": "Claude",
