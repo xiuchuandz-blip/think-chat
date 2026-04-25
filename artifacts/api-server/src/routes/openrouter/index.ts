@@ -326,6 +326,56 @@ router.delete("/openrouter/messages/:messageId", async (req, res) => {
   res.status(204).end();
 });
 
+// Browser-direct streaming helper: saves user msg & returns built chat messages
+// so the browser can call the external provider directly (avoiding Replit IP blocks).
+router.post("/openrouter/conversations/:id/browser-stream-prepare", async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (!Number.isFinite(id)) { res.status(400).json({ error: "Invalid id" }); return; }
+  const { content, targetModel } = req.body ?? {};
+
+  const [convo] = await db.select().from(conversations).where(eq(conversations.id, id));
+  if (!convo) { res.status(404).json({ error: "Conversation not found" }); return; }
+
+  if (content && typeof content === "string" && content.trim().length > 0) {
+    const [lastMsg] = await db
+      .select().from(messages)
+      .where(eq(messages.conversationId, id))
+      .orderBy(desc(messages.createdAt)).limit(1);
+    const isDuplicate = lastMsg && lastMsg.role === "user" && lastMsg.content === content;
+    if (!isDuplicate) {
+      await db.insert(messages).values({ conversationId: id, role: "user", content, hidden: false });
+    }
+  }
+
+  const history = await db.select().from(messages)
+    .where(eq(messages.conversationId, id)).orderBy(messages.createdAt);
+
+  const allowedModels = new Set([convo.model, convo.secondaryModel].filter(Boolean) as string[]);
+  const effectiveTarget =
+    typeof targetModel === "string" && allowedModels.has(targetModel) ? targetModel : convo.model;
+
+  const chatMessages = buildChatMessages(history, convo, effectiveTarget);
+  res.json({ ok: true, chatMessages, effectiveTarget });
+});
+
+// Browser-direct streaming helper: saves AI reply after browser streamed it.
+router.post("/openrouter/conversations/:id/browser-stream-save", async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (!Number.isFinite(id)) { res.status(400).json({ error: "Invalid id" }); return; }
+  const { content, model } = req.body ?? {};
+  if (typeof content !== "string" || !content.trim()) {
+    res.status(400).json({ error: "content required" }); return;
+  }
+  await db.insert(messages).values({
+    conversationId: id,
+    role: "assistant",
+    content,
+    model: typeof model === "string" ? model : null,
+    hidden: false,
+  });
+  res.json({ ok: true });
+});
+
 router.post("/openrouter/conversations/:id/messages", async (req, res) => {
   const paramsParsed = SendOpenrouterMessageParams.safeParse({
     id: parseInt(req.params.id),

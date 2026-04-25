@@ -12,6 +12,42 @@ interface SendOpts {
   provider?: { baseUrl: string; apiKey: string };
 }
 
+// Parse OpenAI-compatible SSE stream from a Response and yield text deltas.
+async function* parseOpenAIStream(
+  response: Response,
+  signal: AbortSignal
+): AsyncGenerator<string> {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("No readable stream");
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+  try {
+    while (true) {
+      if (signal.aborted) break;
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("data:")) continue;
+        const payload = trimmed.slice(5).trim();
+        if (payload === "[DONE]") return;
+        try {
+          const parsed = JSON.parse(payload);
+          const delta = parsed?.choices?.[0]?.delta?.content;
+          if (typeof delta === "string" && delta.length > 0) yield delta;
+        } catch {
+          // skip malformed lines
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export function useChatStream({ onFinish, onError }: UseChatStreamOptions = {}) {
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamedContent, setStreamedContent] = useState("");
@@ -48,16 +84,95 @@ export function useChatStream({ onFinish, onError }: UseChatStreamOptions = {}) 
         });
       };
 
+      // ── Browser-direct path for custom external providers ──────────────────
+      if (opts.provider) {
+        try {
+          // 1. Save user message & get built chat history from backend
+          const prepRes = await fetch(
+            `/api/openrouter/conversations/${conversationId}/browser-stream-prepare`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ content, targetModel: opts.targetModel }),
+              signal: controller.signal,
+            }
+          );
+          if (!prepRes.ok) {
+            const err = await prepRes.json().catch(() => ({}));
+            throw new Error(err?.error ?? `准备失败 HTTP ${prepRes.status}`);
+          }
+          const { chatMessages, effectiveTarget } = await prepRes.json();
+
+          // 2. Stream directly from browser → external provider (bypasses Replit IP)
+          const baseUrl = opts.provider.baseUrl.replace(/\/+$/, "");
+          const aiRes = await fetch(`${baseUrl}/chat/completions`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${opts.provider.apiKey}`,
+            },
+            body: JSON.stringify({
+              model: effectiveTarget,
+              messages: chatMessages,
+              stream: true,
+              max_tokens: 8192,
+            }),
+            signal: controller.signal,
+          });
+
+          if (!aiRes.ok) {
+            let errBody = "";
+            try { errBody = await aiRes.text(); } catch { /* ignore */ }
+            throw new Error(`${aiRes.status} ${aiRes.statusText}${errBody ? `: ${errBody.slice(0, 200)}` : ""}`);
+          }
+
+          // 3. Parse OpenAI-compatible SSE stream
+          let fullResponse = "";
+          for await (const delta of parseOpenAIStream(aiRes, controller.signal)) {
+            fullResponse += delta;
+            setStreamedContent((prev) => prev + delta);
+          }
+
+          // 4. Persist AI reply via backend
+          if (fullResponse.trim()) {
+            await fetch(
+              `/api/openrouter/conversations/${conversationId}/browser-stream-save`,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ content: fullResponse, model: effectiveTarget }),
+              }
+            );
+          }
+
+          refreshMessages();
+          setIsStreaming(false);
+          setStreamingModel(null);
+          if (onFinish) onFinish(effectiveTarget);
+        } catch (error) {
+          if (error instanceof Error && error.name === "AbortError") {
+            console.log("Stream aborted");
+          } else {
+            const msg = error instanceof Error ? error.message : "Unknown error";
+            setStreamError(msg);
+            if (onError) onError(error as Error);
+          }
+          refreshMessages();
+        } finally {
+          setIsStreaming(false);
+          setStreamingModel(null);
+        }
+        return;
+      }
+
+      // ── Standard backend SSE path (built-in OpenRouter models) ────────────
       try {
         const response = await fetch(getSendOpenrouterMessageUrl(conversationId), {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             content,
             ...(opts.targetModel ? { targetModel: opts.targetModel } : {}),
-            ...(opts.provider ? { provider: opts.provider } : {}),
           }),
           signal: controller.signal,
         });
@@ -69,9 +184,7 @@ export function useChatStream({ onFinish, onError }: UseChatStreamOptions = {}) 
         const reader = response.body?.getReader();
         const decoder = new TextDecoder("utf-8");
 
-        if (!reader) {
-          throw new Error("No readable stream available");
-        }
+        if (!reader) throw new Error("No readable stream available");
 
         let done = false;
         let finishedModel: string | undefined = opts.targetModel;
