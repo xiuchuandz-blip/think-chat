@@ -459,6 +459,80 @@ export const useDeleteOpenrouterConversation = <
   return useMutation(getDeleteOpenrouterConversationMutationOptions(options));
 };
 
+export const getPatchOpenrouterConversationUrl = (id: number) => {
+  return `/api/openrouter/conversations/${id}`;
+};
+
+export const patchOpenrouterConversation = async (
+  id: number,
+  data: { model?: string; secondaryModel?: string | null; mode?: string },
+  options?: RequestInit,
+): Promise<void> => {
+  return customFetch<void>(getPatchOpenrouterConversationUrl(id), {
+    ...options,
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...(options?.headers ?? {}) },
+    body: JSON.stringify(data),
+  });
+};
+
+export const getPatchOpenrouterConversationMutationOptions = <
+  TError = ErrorType<OpenrouterError>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof patchOpenrouterConversation>>,
+    TError,
+    { id: number; data: Parameters<typeof patchOpenrouterConversation>[1] },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof patchOpenrouterConversation>>,
+  TError,
+  { id: number; data: Parameters<typeof patchOpenrouterConversation>[1] },
+  TContext
+> => {
+  const mutationKey = ["patchOpenrouterConversation"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof patchOpenrouterConversation>>,
+    { id: number; data: Parameters<typeof patchOpenrouterConversation>[1] }
+  > = (props) => {
+    const { id, data } = props ?? {};
+    return patchOpenrouterConversation(id, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export const usePatchOpenrouterConversation = <
+  TError = ErrorType<OpenrouterError>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof patchOpenrouterConversation>>,
+    TError,
+    { id: number; data: Parameters<typeof patchOpenrouterConversation>[1] },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof patchOpenrouterConversation>>,
+  TError,
+  { id: number; data: Parameters<typeof patchOpenrouterConversation>[1] },
+  TContext
+> => {
+  return useMutation(getPatchOpenrouterConversationMutationOptions(options));
+};
+
 /**
  * @summary List messages in a conversation
  */

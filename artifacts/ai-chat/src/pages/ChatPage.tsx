@@ -4,9 +4,11 @@ import {
   useListOpenrouterConversations,
   useCreateOpenrouterConversation,
   useDeleteOpenrouterConversation,
+  usePatchOpenrouterConversation,
   useListOpenrouterMessages,
   getListOpenrouterConversationsQueryKey,
   getListOpenrouterMessagesQueryKey,
+  getGetOpenrouterConversationQueryKey,
   useGetOpenrouterConversation,
 } from "@workspace/api-client-react";
 import { useChatStream } from "@/hooks/useChatStream";
@@ -70,34 +72,39 @@ function getModelMeta(id: string | null | undefined) {
   return MODELS.find((m) => m.id === id);
 }
 
-function modelTone(id: string | null | undefined): {
-  ring: string;
-  bg: string;
-  text: string;
-  badge: string;
-} {
-  if (id === CLAUDE_ID) {
-    return {
-      ring: "ring-amber-500/30",
-      bg: "bg-amber-500/10",
-      text: "text-amber-700 dark:text-amber-400",
-      badge: "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30",
-    };
+// 5-color palette cycling for roundtable participants
+const ROUNDTABLE_TONES = [
+  { ring: "ring-sky-500/30",     bg: "bg-sky-500/10",     text: "text-sky-700 dark:text-sky-400",         border: "border-sky-500/30"     },
+  { ring: "ring-amber-500/30",   bg: "bg-amber-500/10",   text: "text-amber-700 dark:text-amber-400",     border: "border-amber-500/30"   },
+  { ring: "ring-emerald-500/30", bg: "bg-emerald-500/10", text: "text-emerald-700 dark:text-emerald-400", border: "border-emerald-500/30" },
+  { ring: "ring-violet-500/30",  bg: "bg-violet-500/10",  text: "text-violet-700 dark:text-violet-400",   border: "border-violet-500/30"  },
+  { ring: "ring-rose-500/30",    bg: "bg-rose-500/10",    text: "text-rose-700 dark:text-rose-400",       border: "border-rose-500/30"    },
+] as const;
+
+const DEFAULT_TONE = { ring: "ring-primary/20", bg: "bg-primary/10", text: "text-primary", border: "border-primary/20" };
+
+type Tone = { ring: string; bg: string; text: string; border: string };
+
+function modelToneByIndex(index: number): Tone {
+  if (index < 0) return DEFAULT_TONE;
+  return ROUNDTABLE_TONES[index % ROUNDTABLE_TONES.length] as Tone;
+}
+
+// Parse secondaryModel (plain string or JSON array) into full list of roundtable model IDs
+function getRoundtableModelList(conv: { model: string; secondaryModel?: string | null } | null): string[] {
+  if (!conv) return [];
+  const models: string[] = [conv.model];
+  if (conv.secondaryModel) {
+    if (conv.secondaryModel.startsWith("[")) {
+      try {
+        const extra = JSON.parse(conv.secondaryModel);
+        if (Array.isArray(extra)) models.push(...extra.filter((m: unknown) => typeof m === "string"));
+      } catch { /* fallback: treat as plain model id */ }
+    } else {
+      models.push(conv.secondaryModel);
+    }
   }
-  if (id === GEMINI_ID) {
-    return {
-      ring: "ring-sky-500/30",
-      bg: "bg-sky-500/10",
-      text: "text-sky-700 dark:text-sky-400",
-      badge: "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30",
-    };
-  }
-  return {
-    ring: "ring-primary/20",
-    bg: "bg-primary/10",
-    text: "text-primary",
-    badge: "bg-secondary text-secondary-foreground border-border",
-  };
+  return models;
 }
 
 function estimateTokens(text: string): number {
@@ -183,6 +190,9 @@ export function ChatPage() {
   });
   const [selectedModel, setSelectedModel] = useState(MODELS[0].id);
   const [conversationMode, setConversationMode] = useState<"single" | "roundtable">("single");
+  const [roundtableModels, setRoundtableModels] = useState<string[]>([MODELS[0].id, MODELS[1]?.id ?? MODELS[0].id]);
+  const [changingModelOpen, setChangingModelOpen] = useState(false);
+  const [draftModels, setDraftModels] = useState<string[]>([]);
   const [systemPrompt, setSystemPrompt] = useState("");
   const [showSystemPrompt, setShowSystemPrompt] = useState(false);
   const [systemPresets, setSystemPresets] = useState<SystemPreset[]>(() => loadSystemPresets());
@@ -368,6 +378,19 @@ export function ChatPage() {
     },
   });
 
+  const patchConversation = usePatchOpenrouterConversation({
+    mutation: {
+      onSuccess: () => {
+        queryClient.invalidateQueries({ queryKey: getListOpenrouterConversationsQueryKey() });
+        if (activeConversationId) {
+          queryClient.invalidateQueries({
+            queryKey: getGetOpenrouterConversationQueryKey(activeConversationId),
+          });
+        }
+      },
+    },
+  });
+
   const { sendMessage, isStreaming, streamedContent, streamingModel, streamError, clearError } = useChatStream();
 
   const updateMessage = useUpdateOpenrouterMessage({
@@ -422,11 +445,8 @@ export function ChatPage() {
     const header = `# ${activeConversation.title}\n`;
     const meta: string[] = [];
     if (isRoundtable) {
-      meta.push(
-        `> 模式：圆桌 · ${getModelMeta(primaryModel)?.short ?? primaryModel} × ${
-          getModelMeta(secondaryModel)?.short ?? secondaryModel
-        }`,
-      );
+      const names = rtModels.map((id) => getModelDisplay(id)?.short ?? id.split("/").pop() ?? id);
+      meta.push(`> 模式：圆桌 · ${names.join(" × ")}`);
     } else {
       meta.push(`> 模型：${getModelMeta(activeConversation.model)?.name ?? activeConversation.model}`);
     }
@@ -488,12 +508,13 @@ export function ChatPage() {
     if (!targetConversationId) {
       const title = trimmed.substring(0, 50);
       try {
-        const isRoundtable = conversationMode === "roundtable";
+        const isRoundtableMode = conversationMode === "roundtable";
+        const rtList = isRoundtableMode && roundtableModels.length >= 2 ? roundtableModels : roundtableModels.slice(0, 1);
         const newConv = await createConversation.mutateAsync({
           data: {
             title,
-            model: isRoundtable ? GEMINI_ID : selectedModel,
-            secondaryModel: isRoundtable ? CLAUDE_ID : null,
+            model: isRoundtableMode ? (rtList[0] ?? MODELS[0].id) : selectedModel,
+            secondaryModel: isRoundtableMode && rtList.length > 1 ? JSON.stringify(rtList.slice(1)) : null,
             mode: conversationMode,
             systemPrompt: systemPrompt.trim() || null,
           },
@@ -545,13 +566,11 @@ export function ChatPage() {
   const activeSystemPrompt = activeConversation?.systemPrompt;
 
   const isRoundtable = activeConversation?.mode === "roundtable";
-  const primaryModel = activeConversation?.model || selectedModel;
-  const secondaryModel = activeConversation?.secondaryModel || null;
 
-  const activeModel = useMemo(() => getModelMeta(primaryModel), [primaryModel]);
-  const activeSecondaryModel = useMemo(
-    () => (secondaryModel ? getModelMeta(secondaryModel) : null),
-    [secondaryModel],
+  // All model IDs participating in the active roundtable conversation
+  const rtModels = useMemo(
+    () => (isRoundtable && activeConversation ? getRoundtableModelList(activeConversation) : []),
+    [isRoundtable, activeConversation],
   );
 
   // Token totals only count visible (non-hidden) messages
@@ -571,13 +590,6 @@ export function ChatPage() {
       : r >= 0.5
         ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30"
         : "bg-muted/60 text-muted-foreground border-border";
-
-  const contextLimit = activeModel?.contextWindow ?? DEFAULT_CONTEXT;
-  const tokenRatio = totalTokens / contextLimit;
-  const tokenColor = ratioColor(tokenRatio);
-  const secondaryContextLimit = activeSecondaryModel?.contextWindow ?? DEFAULT_CONTEXT;
-  const secondaryRatio = totalTokens / secondaryContextLimit;
-  const secondaryTokenColor = ratioColor(secondaryRatio);
 
   return (
     <div className="ink-bg flex h-screen bg-background text-foreground overflow-hidden font-sans">
@@ -698,12 +710,15 @@ export function ChatPage() {
               <>
                 <span className="text-foreground truncate">{activeConversation.title}</span>
                 {isRoundtable ? (
-                  <span className="px-2 py-0.5 rounded-full bg-gradient-to-r from-sky-500/15 to-amber-500/15 border border-border text-xs flex items-center gap-1 flex-shrink-0">
-                    <Users className="w-3 h-3" />
+                  <span className="px-2 py-0.5 rounded-full bg-gradient-to-r from-sky-500/15 to-amber-500/15 border border-border text-xs flex items-center gap-1 flex-shrink-0 flex-wrap">
+                    <Users className="w-3 h-3 flex-shrink-0" />
                     圆桌：
-                    <span className="font-semibold text-sky-700 dark:text-sky-400">{getModelMeta(primaryModel)?.short}</span>
-                    <span className="opacity-50">×</span>
-                    <span className="font-semibold text-amber-700 dark:text-amber-400">{getModelMeta(secondaryModel)?.short}</span>
+                    {rtModels.map((mId, i) => (
+                      <span key={mId} className={`font-semibold ${modelToneByIndex(i).text}`}>
+                        {getModelDisplay(mId)?.short ?? mId.split("/").pop() ?? mId}
+                        {i < rtModels.length - 1 && <span className="opacity-50 mx-0.5">×</span>}
+                      </span>
+                    ))}
                   </span>
                 ) : (
                   <span className="px-2 py-0.5 rounded-full bg-secondary text-secondary-foreground text-xs flex-shrink-0">
@@ -756,35 +771,42 @@ export function ChatPage() {
                   )}
                   {copiedId === "all" ? "已复制" : "导出 Markdown"}
                 </Button>
-                <span
-                  className={`px-2.5 py-1 rounded-full text-xs font-mono border flex items-center gap-1.5 ${tokenColor}`}
-                  title={`${getModelMeta(primaryModel)?.short ?? "Model"} 上下文：${totalTokens.toLocaleString()} / ${contextLimit.toLocaleString()}（约 ${(tokenRatio * 100).toFixed(1)}%）\n隐藏的消息不计入。`}
-                  data-testid="badge-token-count"
-                >
-                  {isRoundtable && (
-                    <span className="text-sky-600 dark:text-sky-400 font-semibold opacity-80 mr-0.5">
-                      {getModelMeta(primaryModel)?.short}
+                {/* Token badge — one per roundtable model, one for single mode */}
+                {(isRoundtable ? rtModels : [activeConversation?.model ?? ""]).map((mId, i) => {
+                  const meta = getModelMeta(mId);
+                  const limit = meta?.contextWindow ?? DEFAULT_CONTEXT;
+                  const ratio = totalTokens / limit;
+                  const color = ratioColor(ratio);
+                  const tone = isRoundtable ? modelToneByIndex(i) : null;
+                  const label = getModelDisplay(mId)?.short ?? mId.split("/").pop() ?? mId;
+                  return (
+                    <span
+                      key={mId}
+                      className={`px-2.5 py-1 rounded-full text-xs font-mono border flex items-center gap-1.5 ${color}`}
+                      title={`${label} 上下文：${totalTokens.toLocaleString()} / ${limit.toLocaleString()}（约 ${(ratio * 100).toFixed(1)}%）`}
+                    >
+                      {isRoundtable && (
+                        <span className={`${tone?.text} font-semibold opacity-80 mr-0.5`}>{label}</span>
+                      )}
+                      <span className="opacity-70">≈</span>
+                      <span className="font-semibold">{formatTokens(totalTokens)}</span>
+                      <span className="opacity-60">/ {formatTokens(limit)}</span>
                     </span>
-                  )}
-                  <span className="opacity-70">≈</span>
-                  <span className="font-semibold">{formatTokens(totalTokens)}</span>
-                  <span className="opacity-60">/ {formatTokens(contextLimit)}</span>
-                </span>
-                {isRoundtable && activeSecondaryModel && (
-                  <span
-                    className={`px-2.5 py-1 rounded-full text-xs font-mono border flex items-center gap-1.5 ${secondaryTokenColor}`}
-                    title={`${activeSecondaryModel.short} 上下文：${totalTokens.toLocaleString()} / ${secondaryContextLimit.toLocaleString()}（约 ${(secondaryRatio * 100).toFixed(1)}%）`}
-                    data-testid="badge-token-count-secondary"
-                  >
-                    <span className="text-amber-600 dark:text-amber-400 font-semibold opacity-80 mr-0.5">
-                      {activeSecondaryModel.short}
-                    </span>
-                    <span className="opacity-70">≈</span>
-                    <span className="font-semibold">{formatTokens(totalTokens)}</span>
-                    <span className="opacity-60">/ {formatTokens(secondaryContextLimit)}</span>
-                  </span>
-                )}
+                  );
+                })}
               </>
+            )}
+            {activeConversation && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 text-xs gap-1"
+                onClick={() => setChangingModelOpen(true)}
+                title={isRoundtable ? "调整圆桌成员" : "切换模型"}
+              >
+                <Settings2 className="w-3 h-3" />
+                换模型
+              </Button>
             )}
             {!activeConversation && (
               <div className="flex items-center gap-2">
@@ -831,11 +853,7 @@ export function ChatPage() {
                       </SelectContent>
                     </Select>
                   </>
-                ) : (
-                  <span className="text-xs text-muted-foreground italic">
-                    圆桌模式：Gemini × Claude
-                  </span>
-                )}
+                ) : null}
               </div>
             )}
             <Button
@@ -890,13 +908,66 @@ export function ChatPage() {
                   className="text-xs"
                 >
                   <Users className="w-3.5 h-3.5 mr-1.5" />
-                  圆桌（Gemini × Claude）
+                  圆桌模式
                 </Button>
               </div>
+
+              {/* Roundtable model picker */}
               {conversationMode === "roundtable" && (
-                <p className="text-xs text-muted-foreground/80 max-w-md leading-relaxed -mt-1">
-                  在圆桌里，你可以指定让 Gemini 或 Claude 单独回应，由你来决定谁先发言、谁来补充。
-                </p>
+                <div className="w-full max-w-sm space-y-2 -mt-1">
+                  <p className="text-xs text-muted-foreground/80 leading-relaxed">
+                    选择参与圆桌的模型（2-5 个），可以来自任意 API 来源。
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {roundtableModels.map((mId, i) => {
+                      const label = getModelDisplay(mId)?.short ?? mId.split("/").pop() ?? mId;
+                      const tone = modelToneByIndex(i);
+                      return (
+                        <span key={i} className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border ${tone.bg} ${tone.border} ${tone.text}`}>
+                          {label}
+                          {roundtableModels.length > 2 && (
+                            <button
+                              type="button"
+                              className="hover:opacity-70 ml-0.5"
+                              onClick={() => setRoundtableModels((m) => m.filter((_, j) => j !== i))}
+                            >
+                              ×
+                            </button>
+                          )}
+                        </span>
+                      );
+                    })}
+                    {roundtableModels.length < 5 && (
+                      <Select
+                        value=""
+                        onValueChange={(v) => {
+                          if (v && !roundtableModels.includes(v)) {
+                            setRoundtableModels((m) => [...m, v]);
+                          }
+                        }}
+                      >
+                        <SelectTrigger className="h-6 w-auto px-2 text-xs border-dashed" asChild>
+                          <button type="button" className="inline-flex items-center gap-1 h-6 px-2 text-xs border border-dashed border-border rounded-full text-muted-foreground hover:text-foreground hover:border-foreground/30 transition-colors">
+                            <Plus className="w-3 h-3" /> 添加模型
+                          </button>
+                        </SelectTrigger>
+                        <SelectContent>
+                          {allModels.filter((m) => !roundtableModels.includes(m.id)).map((m) => (
+                            <SelectItem key={m.id} value={m.id}>
+                              {m.name}
+                              <span className="ml-1.5 text-muted-foreground text-[10px]">{m.providerName}</span>
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    )}
+                  </div>
+                  {roundtableModels.length >= 2 && (
+                    <p className="text-[10px] text-muted-foreground/60">
+                      每次发送时选择由哪个模型回应，模型会互相看到对方的发言。
+                    </p>
+                  )}
+                </div>
               )}
 
               {/* System prompt configurator */}
@@ -1030,8 +1101,10 @@ export function ChatPage() {
                 const canCollapse = isLongMessage(msg.content);
                 const isCollapsed = canCollapse && collapsedMsgs.has(msg.id);
                 const isHidden = !!msg.hidden;
-                const tone = isUser ? null : modelTone(msg.model ?? null);
-                const modelMeta = !isUser && msg.model ? getModelMeta(msg.model) : null;
+                const msgModelId = !isUser && msg.model ? msg.model : null;
+                const rtIdx = isRoundtable && msgModelId ? rtModels.indexOf(msgModelId) : -1;
+                const tone: Tone = isUser ? DEFAULT_TONE : (isRoundtable && rtIdx >= 0 ? modelToneByIndex(rtIdx) : DEFAULT_TONE);
+                const msgLabel = msgModelId ? (getModelDisplay(msgModelId)?.short ?? msgModelId.split("/").pop() ?? msgModelId) : null;
                 return (
                   <div
                     key={msg.id}
@@ -1042,28 +1115,26 @@ export function ChatPage() {
                   >
                     {!isUser && (
                       <div
-                        className={`w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 ring-1 ${
-                          tone ? `${tone.bg} ${tone.ring}` : "bg-primary/10 ring-primary/20"
-                        }`}
-                        title={modelMeta?.name ?? "AI"}
+                        className={`w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 ring-1 ${tone.bg} ${tone.ring}`}
+                        title={msgLabel ?? "AI"}
                       >
-                        <Bot className={`w-4 h-4 ${tone?.text ?? "text-primary"}`} />
+                        <Bot className={`w-4 h-4 ${tone.text}`} />
                       </div>
                     )}
                     <div
                       className={`max-w-[85%] min-w-0 rounded-2xl px-4 py-3 group/bubble relative ${
                         isUser
                           ? "bg-primary/10 text-foreground border border-primary/20 shadow-sm"
-                          : isRoundtable && tone
-                            ? `${tone.bg} backdrop-blur-sm border ${tone.ring.replace("ring-", "border-")} text-foreground shadow-sm`
+                          : isRoundtable
+                            ? `${tone.bg} backdrop-blur-sm border ${tone.border} text-foreground shadow-sm`
                             : "bg-card/70 backdrop-blur-sm border border-border text-foreground shadow-sm"
                       }`}
                     >
                       {/* Model label + hide toggle row */}
                       <div className="flex items-center justify-between gap-2 mb-1.5 -mt-0.5">
                         <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider opacity-70">
-                          {!isUser && modelMeta && (
-                            <span className={tone?.text}>{modelMeta.short}</span>
+                          {!isUser && msgLabel && (
+                            <span className={isRoundtable ? tone.text : "text-muted-foreground"}>{msgLabel}</span>
                           )}
                           {isHidden && (
                             <span className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground border border-border normal-case tracking-normal">
@@ -1172,26 +1243,27 @@ export function ChatPage() {
               })}
 
               {isStreaming && streamedContent && (() => {
-                const tone = modelTone(streamingModel);
-                const meta = streamingModel ? getModelMeta(streamingModel) : null;
+                const strmIdx = isRoundtable && streamingModel ? rtModels.indexOf(streamingModel) : -1;
+                const sTone = isRoundtable && strmIdx >= 0 ? modelToneByIndex(strmIdx) : DEFAULT_TONE;
+                const sLabel = streamingModel ? (getModelDisplay(streamingModel)?.short ?? streamingModel.split("/").pop() ?? streamingModel) : null;
                 return (
                   <div className="flex gap-4 justify-start">
-                    <div className={`w-8 h-8 rounded-full ${tone.bg} ring-1 ${tone.ring} flex items-center justify-center flex-shrink-0`}>
-                      <Bot className={`w-4 h-4 ${tone.text}`} />
+                    <div className={`w-8 h-8 rounded-full ${sTone.bg} ring-1 ${sTone.ring} flex items-center justify-center flex-shrink-0`}>
+                      <Bot className={`w-4 h-4 ${sTone.text}`} />
                     </div>
                     <div className={`max-w-[85%] min-w-0 rounded-2xl px-4 py-3 ${
                       isRoundtable
-                        ? `${tone.bg} backdrop-blur-sm border ${tone.ring.replace("ring-", "border-")}`
+                        ? `${sTone.bg} backdrop-blur-sm border ${sTone.border}`
                         : "bg-card/70 backdrop-blur-sm border border-border"
                     } text-foreground shadow-sm`}>
-                      {meta && (
-                        <div className={`text-[10px] font-medium uppercase tracking-wider mb-1.5 -mt-0.5 ${tone.text}`}>
-                          {meta.short}
+                      {sLabel && (
+                        <div className={`text-[10px] font-medium uppercase tracking-wider mb-1.5 -mt-0.5 ${isRoundtable ? sTone.text : "text-muted-foreground"}`}>
+                          {sLabel}
                         </div>
                       )}
                       <div className={`chat-md prose ${proseClass} prose-sm max-w-none`}>
                         <ReactMarkdown remarkPlugins={[remarkGfm]}>{streamedContent}</ReactMarkdown>
-                        <span className={`inline-block w-1.5 h-4 ml-1 animate-pulse align-middle rounded-sm ${tone.text} bg-current`} />
+                        <span className={`inline-block w-1.5 h-4 ml-1 animate-pulse align-middle rounded-sm ${sTone.text} bg-current`} />
                       </div>
                     </div>
                   </div>
@@ -1287,46 +1359,29 @@ export function ChatPage() {
                 {(isRoundtable ||
                   (!activeConversationId && conversationMode === "roundtable")) ? (
                   <>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-9 px-3 rounded-lg shadow-sm border-sky-500/40 text-sky-700 dark:text-sky-300 hover:bg-sky-500/15 hover:text-sky-700 dark:hover:text-sky-200"
-                      onClick={() => handleSendAs(GEMINI_ID)}
-                      disabled={isStreaming || (!activeConversationId && !input.trim())}
-                      title={
-                        !input.trim() && activeConversationId
-                          ? "不输入消息，直接让 Gemini 接续上一轮"
-                          : "让 Gemini 回应"
-                      }
-                      data-testid="button-send-gemini"
-                    >
-                      {isStreaming && streamingModel === GEMINI_ID ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />
-                      ) : (
-                        <Sparkles className="w-3.5 h-3.5 mr-1" />
-                      )}
-                      Gemini
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-9 px-3 rounded-lg shadow-sm border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/15 hover:text-amber-700 dark:hover:text-amber-200"
-                      onClick={() => handleSendAs(CLAUDE_ID)}
-                      disabled={isStreaming || (!activeConversationId && !input.trim())}
-                      title={
-                        !input.trim() && activeConversationId
-                          ? "不输入消息，直接让 Claude 接续上一轮"
-                          : "让 Claude 回应"
-                      }
-                      data-testid="button-send-claude"
-                    >
-                      {isStreaming && streamingModel === CLAUDE_ID ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />
-                      ) : (
-                        <Sparkles className="w-3.5 h-3.5 mr-1" />
-                      )}
-                      Claude
-                    </Button>
+                    {(isRoundtable ? rtModels : roundtableModels).map((mId, i) => {
+                      const tone = modelToneByIndex(i);
+                      const label = getModelDisplay(mId)?.short ?? mId.split("/").pop() ?? mId;
+                      return (
+                        <Button
+                          key={mId}
+                          size="sm"
+                          variant="outline"
+                          style={{}}
+                          className={`h-9 px-3 rounded-lg shadow-sm ${tone.border} ${tone.text}`}
+                          onClick={() => handleSendAs(mId)}
+                          disabled={isStreaming || (!activeConversationId && !input.trim())}
+                          title={!input.trim() && activeConversationId ? `不输入消息，直接让 ${label} 接续上一轮` : `让 ${label} 回应`}
+                        >
+                          {isStreaming && streamingModel === mId ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />
+                          ) : (
+                            <Sparkles className="w-3.5 h-3.5 mr-1" />
+                          )}
+                          {label}
+                        </Button>
+                      );
+                    })}
                   </>
                 ) : (
                   <Button
@@ -1528,6 +1583,122 @@ export function ChatPage() {
               ) : (
                 "删除"
               )}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* ─── Model Switcher Dialog ─── */}
+      <AlertDialog
+        open={changingModelOpen}
+        onOpenChange={(open) => {
+          if (open && activeConversation) {
+            setDraftModels(isRoundtable ? rtModels : [activeConversation.model]);
+          }
+          setChangingModelOpen(open);
+        }}
+      >
+        <AlertDialogContent className="max-w-md">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{isRoundtable ? "调整圆桌成员" : "切换模型"}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {isRoundtable
+                ? "选择 2-5 个模型参与圆桌，可以来自任意 API 来源。"
+                : "选择一个新模型接续对话，已有消息不会改变。"}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+
+          {/* Single mode: one model select */}
+          {!isRoundtable && (
+            <div className="py-2">
+              <Select value={draftModels[0] ?? ""} onValueChange={(v) => setDraftModels([v])}>
+                <SelectTrigger className="w-full text-sm" data-testid="select-change-model">
+                  <SelectValue placeholder="选择模型" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectLabel className="text-[10px] uppercase tracking-wider text-muted-foreground/70">
+                      Replit OpenRouter
+                    </SelectLabel>
+                    {MODELS.map((m) => (
+                      <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>
+                    ))}
+                  </SelectGroup>
+                  {providers.map((p) => {
+                    const valid = p.models.filter((m) => m.id.trim().length > 0 && m.selected !== false);
+                    if (valid.length === 0) return null;
+                    return (
+                      <SelectGroup key={p.id}>
+                        <SelectSeparator />
+                        <SelectLabel className="text-[10px] uppercase tracking-wider text-muted-foreground/70 flex items-center gap-1">
+                          <Globe className="w-3 h-3" />
+                          {p.name || "未命名"}
+                        </SelectLabel>
+                        {valid.map((m) => (
+                          <SelectItem key={m.rowId} value={m.id}>{m.label?.trim() || m.id}</SelectItem>
+                        ))}
+                      </SelectGroup>
+                    );
+                  })}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+
+          {/* Roundtable mode: chip picker */}
+          {isRoundtable && (
+            <div className="py-2 space-y-3">
+              <div className="flex flex-wrap gap-1.5">
+                {draftModels.map((mId, i) => {
+                  const tone = modelToneByIndex(i);
+                  const label = getModelDisplay(mId)?.short ?? mId.split("/").pop() ?? mId;
+                  return (
+                    <span key={i} className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border ${tone.bg} ${tone.border} ${tone.text}`}>
+                      {label}
+                      {draftModels.length > 2 && (
+                        <button type="button" className="hover:opacity-70 ml-0.5" onClick={() => setDraftModels((m) => m.filter((_, j) => j !== i))}>×</button>
+                      )}
+                    </span>
+                  );
+                })}
+                {draftModels.length < 5 && (
+                  <Select value="" onValueChange={(v) => { if (v && !draftModels.includes(v)) setDraftModels((m) => [...m, v]); }}>
+                    <SelectTrigger className="h-6 w-auto px-2 text-xs border-dashed" asChild>
+                      <button type="button" className="inline-flex items-center gap-1 h-6 px-2 text-xs border border-dashed border-border rounded-full text-muted-foreground hover:text-foreground hover:border-foreground/30 transition-colors">
+                        <Plus className="w-3 h-3" /> 添加模型
+                      </button>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {allModels.filter((m) => !draftModels.includes(m.id)).map((m) => (
+                        <SelectItem key={m.id} value={m.id}>
+                          {m.name}
+                          <span className="ml-1.5 text-muted-foreground text-[10px]">{m.providerName}</span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </div>
+            </div>
+          )}
+
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={draftModels.length === 0 || (isRoundtable && draftModels.length < 2) || patchConversation.isPending}
+              onClick={() => {
+                if (!activeConversation) return;
+                const newModel = draftModels[0] ?? activeConversation.model;
+                const newSecondary = isRoundtable && draftModels.length > 1 ? JSON.stringify(draftModels.slice(1)) : null;
+                patchConversation.mutate({
+                  id: activeConversation.id,
+                  data: { model: newModel, secondaryModel: newSecondary },
+                });
+                setChangingModelOpen(false);
+              }}
+            >
+              {patchConversation.isPending ? <Loader2 className="w-4 h-4 animate-spin mr-1" /> : null}
+              确认切换
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

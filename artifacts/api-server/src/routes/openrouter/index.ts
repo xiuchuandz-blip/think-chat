@@ -103,31 +103,54 @@ function validateBaseUrl(rawUrl: string): { ok: true; url: URL } | { ok: false; 
   return { ok: true, url };
 }
 
+// Parse all roundtable model IDs from a conversation record.
+// secondaryModel may be a plain string (legacy 2-model) or JSON array of extra models.
+function getRoundtableModels(convo: { model: string; secondaryModel: string | null }): string[] {
+  const models: string[] = [convo.model];
+  if (convo.secondaryModel) {
+    if (convo.secondaryModel.startsWith("[")) {
+      try {
+        const extra = JSON.parse(convo.secondaryModel);
+        if (Array.isArray(extra)) models.push(...extra.filter((m: unknown) => typeof m === "string"));
+      } catch { /* fallback below */ }
+    } else {
+      models.push(convo.secondaryModel);
+    }
+  }
+  return models;
+}
+
 function buildRoundtableSystemPrompt(
   selfModel: string,
-  otherModel: string,
+  allModels: string[],
   baseSystemPrompt: string | null,
 ): string {
   const self = modelLabel(selfModel);
-  const other = modelLabel(otherModel);
+  const others = allModels.filter((m) => m !== selfModel);
+  const otherDesc =
+    others.length === 1
+      ? `圆桌另一位 AI 是 ${modelLabel(others[0])}（模型 ID：${others[0]}）`
+      : `圆桌其他 AI 有：${others.map((m) => `${modelLabel(m)}（${m}）`).join("、")}`;
+
+  const otherLabels = others.map((m) => `[${modelLabel(m)}]`).join("、");
+
   const roundtable = `你正在参与一场"圆桌讨论"。务必严格遵守以下规则，绝不可违反：
 
 【你的身份】
 - 你是 ${self}（模型 ID：${selfModel}）。
-- 圆桌另一位 AI 是 ${other}（模型 ID：${otherModel}），它和你是平等的协作者，不是你。
+- ${otherDesc}，它们和你是平等的协作者，不是你。
 - 还有一位"召集人"，是真实的人类用户，由 TA 来引导讨论方向。
 
 【上下文中的发言标签】
 - 以"[召集人]"开头的消息，是人类的发言，请把它当作你要回应的对象或讨论的指令。
-- 以"[${other}]"开头的消息，是另一位 AI 的发言，**绝对不是你说的话**。请阅读它的观点。
+- 以 ${otherLabels} 开头的消息，是对应 AI 的发言，**绝对不是你说的话**。请阅读它们的观点。
 - 没有任何标签、直接出现的助手消息，是你（${self}）自己之前说过的话。
 
 【你的回复原则】
-1. 直接以你自己的视角回复，不要在开头写"${self}：""[${self}]"或任何身份标签。
-2. **不要假装自己是 ${other}**，不要复述或冒用对方的发言。
-3. 你可以同意、补充、或礼貌地反驳 ${other} 的观点；目标是与 ${other} 互相查漏补缺，给召集人提供尽可能完整、深入的思考。
-4. 如果与 ${other} 意见不合，明确指出分歧点和你的依据，而不是含糊带过。
-5. 如果上下文中有"[${other}]"刚刚发表的观点，优先围绕它展开你的回应。`;
+1. 直接以你自己的视角回复，不要在开头写"${self}："或任何身份标签。
+2. 不要假装自己是其他模型，不要复述或冒用任何其他 AI 的发言。
+3. 你可以同意、补充、或礼貌地反驳其他 AI 的观点；目标是互相查漏补缺，给召集人最完整、深入的思考。
+4. 如果与其他 AI 意见不合，明确指出分歧点和你的依据，而不是含糊带过。`;
 
   if (baseSystemPrompt && baseSystemPrompt.trim()) {
     return `${baseSystemPrompt.trim()}\n\n---\n\n${roundtable}`;
@@ -149,22 +172,21 @@ function buildChatMessages(
   const result: ChatMsg[] = [];
 
   if (convo.mode === "roundtable") {
-    const otherModel =
-      targetModel === convo.model ? convo.secondaryModel ?? convo.model : convo.model;
+    const allModels = getRoundtableModels(convo);
     result.push({
       role: "system",
-      content: buildRoundtableSystemPrompt(targetModel, otherModel, convo.systemPrompt),
+      content: buildRoundtableSystemPrompt(targetModel, allModels, convo.systemPrompt),
     });
     for (const m of visible) {
       if (m.role === "user") {
         result.push({ role: "user", content: `[召集人]\n${m.content}` });
       } else if (m.role === "assistant") {
-        const isSelf = (m.model ?? convo.model) === targetModel;
+        const senderModel = m.model ?? convo.model;
+        const isSelf = senderModel === targetModel;
         if (isSelf) {
           result.push({ role: "assistant", content: m.content });
         } else {
-          const other = modelLabel(m.model ?? otherModel);
-          result.push({ role: "user", content: `[${other}]\n${m.content}` });
+          result.push({ role: "user", content: `[${modelLabel(senderModel)}]\n${m.content}` });
         }
       }
     }
@@ -243,6 +265,26 @@ router.get("/openrouter/conversations/:id", async (req, res) => {
     .where(eq(messages.conversationId, id))
     .orderBy(messages.createdAt);
   res.json({ ...convo, messages: msgs });
+});
+
+// Update conversation model(s) — supports mid-conversation switching.
+router.patch("/openrouter/conversations/:id", async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (!Number.isFinite(id)) { res.status(400).json({ error: "Invalid id" }); return; }
+  const { model, secondaryModel } = req.body ?? {};
+  if (!model || typeof model !== "string") {
+    res.status(400).json({ error: "model is required" }); return;
+  }
+  const [updated] = await db
+    .update(conversations)
+    .set({
+      model,
+      secondaryModel: typeof secondaryModel === "string" ? secondaryModel : null,
+    })
+    .where(eq(conversations.id, id))
+    .returning();
+  if (!updated) { res.status(404).json({ error: "Conversation not found" }); return; }
+  res.json(updated);
 });
 
 router.delete("/openrouter/conversations/:id", async (req, res) => {
