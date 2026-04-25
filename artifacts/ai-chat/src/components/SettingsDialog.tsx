@@ -74,18 +74,25 @@ export function SettingsDialog({
     testAbortRef.current = ctrl;
     setTestState({ status: "loading" });
     try {
-      const res = await fetch("/api/openrouter/providers/test", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ baseUrl: active.baseUrl, apiKey: active.apiKey }),
+      const baseUrl = active.baseUrl.replace(/\/+$/, "");
+      const res = await fetch(`${baseUrl}/models`, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${active.apiKey}`,
+          "Content-Type": "application/json",
+        },
         signal: ctrl.signal,
       });
       const data = await res.json();
-      if (!res.ok || !data.ok) {
-        setTestState({ status: "error", message: data.error ?? `HTTP ${res.status}` });
+      if (!res.ok) {
+        const msg =
+          typeof data?.error === "string"
+            ? data.error
+            : data?.error?.message ?? `HTTP ${res.status}`;
+        setTestState({ status: "error", message: msg });
         return;
       }
-      const fetched: { id: string }[] = data.models ?? [];
+      const fetched: { id: string }[] = data.data ?? [];
       const newModels: ProviderModel[] = fetched.map((m) => ({
         rowId: newModelRowId(),
         id: m.id,
