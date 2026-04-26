@@ -1051,18 +1051,42 @@ export function ChatPage() {
                       const label = getModelDisplay(mId)?.short ?? mId.split("/").pop() ?? mId;
                       const tone = modelToneByIndex(i);
                       return (
-                        <span key={i} className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border ${tone.bg} ${tone.border} ${tone.text}`}>
-                          {label}
-                          {roundtableModels.length > 2 && (
-                            <button
-                              type="button"
-                              className="hover:opacity-70 ml-0.5"
-                              onClick={() => setRoundtableModels((m) => m.filter((_, j) => j !== i))}
-                            >
-                              ×
-                            </button>
-                          )}
-                        </span>
+                        <Select
+                          key={i}
+                          value={mId}
+                          onValueChange={(v) => {
+                            if (v && v !== mId) {
+                              setRoundtableModels((m) => m.map((x, j) => j === i ? v : x));
+                            }
+                          }}
+                        >
+                          <SelectTrigger className={`inline-flex items-center gap-1 h-6 px-2 text-xs font-medium border rounded-full w-auto [&>svg]:hidden cursor-pointer ${tone.bg} ${tone.border} ${tone.text}`}>
+                            {label}
+                            <ChevronDown className="w-3 h-3 opacity-50 ml-0.5" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectGroup>
+                              <SelectLabel className="text-[10px] text-muted-foreground/70">替换为</SelectLabel>
+                              {allModels.filter((m) => m.id === mId || !roundtableModels.includes(m.id)).map((m) => (
+                                <SelectItem key={m.id} value={m.id}>
+                                  {m.name}
+                                  <span className="ml-1.5 text-muted-foreground text-[10px]">{m.providerName}</span>
+                                </SelectItem>
+                              ))}
+                            </SelectGroup>
+                            {roundtableModels.length > 2 && (
+                              <>
+                                <SelectSeparator />
+                                <div
+                                  className="relative flex cursor-pointer select-none items-center rounded-sm px-2 py-1.5 text-xs text-destructive hover:bg-accent"
+                                  onClick={() => setRoundtableModels((m) => m.filter((_, j) => j !== i))}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5 mr-2" /> 移除此槽
+                                </div>
+                              </>
+                            )}
+                          </SelectContent>
+                        </Select>
                       );
                     })}
                     {roundtableModels.length < 5 && (
@@ -1887,20 +1911,50 @@ export function ChatPage() {
             </div>
           )}
 
-          {/* Roundtable mode: chip picker */}
+          {/* Roundtable mode: select-per-slot picker */}
           {isRoundtable && (
             <div className="py-2 space-y-3">
               <div className="flex flex-wrap gap-1.5">
                 {draftModels.map((mId, i) => {
-                  const tone = modelToneByIndex(i);
                   const label = getModelDisplay(mId)?.short ?? mId.split("/").pop() ?? mId;
+                  const tone = modelToneByIndex(i);
                   return (
-                    <span key={i} className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border ${tone.bg} ${tone.border} ${tone.text}`}>
-                      {label}
-                      {draftModels.length > 2 && (
-                        <button type="button" className="hover:opacity-70 ml-0.5" onClick={() => setDraftModels((m) => m.filter((_, j) => j !== i))}>×</button>
-                      )}
-                    </span>
+                    <Select
+                      key={i}
+                      value={mId}
+                      onValueChange={(v) => {
+                        if (v && v !== mId) {
+                          setDraftModels((m) => m.map((x, j) => j === i ? v : x));
+                        }
+                      }}
+                    >
+                      <SelectTrigger className={`inline-flex items-center gap-1 h-6 px-2 text-xs font-medium border rounded-full w-auto [&>svg]:hidden cursor-pointer ${tone.bg} ${tone.border} ${tone.text}`}>
+                        {label}
+                        <ChevronDown className="w-3 h-3 opacity-50 ml-0.5" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          <SelectLabel className="text-[10px] text-muted-foreground/70">替换为</SelectLabel>
+                          {allModels.filter((m) => m.id === mId || !draftModels.includes(m.id)).map((m) => (
+                            <SelectItem key={m.id} value={m.id}>
+                              {m.name}
+                              <span className="ml-1.5 text-muted-foreground text-[10px]">{m.providerName}</span>
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                        {draftModels.length > 2 && (
+                          <>
+                            <SelectSeparator />
+                            <div
+                              className="relative flex cursor-pointer select-none items-center rounded-sm px-2 py-1.5 text-xs text-destructive hover:bg-accent"
+                              onClick={() => setDraftModels((m) => m.filter((_, j) => j !== i))}
+                            >
+                              <Trash2 className="w-3.5 h-3.5 mr-2" /> 移除此槽
+                            </div>
+                          </>
+                        )}
+                      </SelectContent>
+                    </Select>
                   );
                 })}
                 {draftModels.length < 5 && (
