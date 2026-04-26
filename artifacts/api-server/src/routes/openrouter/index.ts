@@ -547,7 +547,7 @@ router.post("/openrouter/conversations/:id/browser-stream-prepare", async (req, 
   const history = await db.select().from(messages)
     .where(eq(messages.conversationId, id)).orderBy(messages.createdAt);
 
-  const allowedModels = new Set([convo.model, convo.secondaryModel].filter(Boolean) as string[]);
+  const allowedModels = new Set(getRoundtableModels(convo));
   const effectiveTarget =
     typeof targetModel === "string" && allowedModels.has(targetModel) ? targetModel : convo.model;
 
@@ -608,7 +608,7 @@ router.post("/openrouter/conversations/:id/messages", async (req, res) => {
     return;
   }
 
-  const allowedModels = new Set([convo.model, convo.secondaryModel].filter(Boolean) as string[]);
+  const allowedModels = new Set(getRoundtableModels(convo));
   const effectiveTarget =
     targetModel && allowedModels.has(targetModel) ? targetModel : convo.model;
 
