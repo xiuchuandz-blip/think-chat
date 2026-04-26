@@ -443,15 +443,15 @@ export function ChatPage() {
         body: JSON.stringify(parsed),
       });
       if (!res.ok) throw new Error(await res.text());
-      const result = await res.json() as { imported: number };
-      queryClient.invalidateQueries({ queryKey: getListOpenrouterConversationsQueryKey() });
+      const result = await res.json() as { imported: number; conversations: Array<{ newId: number; title: string }> };
       setImportOpen(false);
       setImportText("");
       setImportError(null);
-      // Navigate to first imported conversation
-      if (result.imported > 0) {
-        // Refresh sidebar to show new conversations
-        await queryClient.refetchQueries({ queryKey: getListOpenrouterConversationsQueryKey() });
+      // Force-refetch the sidebar list, then navigate to the first imported conversation
+      await queryClient.invalidateQueries({ queryKey: getListOpenrouterConversationsQueryKey() });
+      await queryClient.refetchQueries({ queryKey: getListOpenrouterConversationsQueryKey() });
+      if (result.imported > 0 && result.conversations.length > 0) {
+        setActiveConversationId(result.conversations[0].newId);
       }
     } catch {
       setImportError("批量导入失败，请检查 JSON 格式。");

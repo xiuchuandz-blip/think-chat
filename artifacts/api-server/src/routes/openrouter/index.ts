@@ -208,7 +208,7 @@ router.get("/openrouter/conversations", async (req, res) => {
   const convos = await db
     .select()
     .from(conversations)
-    .orderBy(conversations.createdAt);
+    .orderBy(desc(conversations.createdAt));
   res.json(convos);
 });
 
