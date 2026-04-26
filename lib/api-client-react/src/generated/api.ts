@@ -465,7 +465,7 @@ export const getPatchOpenrouterConversationUrl = (id: number) => {
 
 export const patchOpenrouterConversation = async (
   id: number,
-  data: { model?: string; secondaryModel?: string | null; mode?: string },
+  data: { model?: string; secondaryModel?: string | null; mode?: string; title?: string },
   options?: RequestInit,
 ): Promise<void> => {
   return customFetch<void>(getPatchOpenrouterConversationUrl(id), {

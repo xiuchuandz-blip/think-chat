@@ -23,7 +23,7 @@ import {
   Plus, MessageSquare, Trash2, Send, Loader2, Bot, User, BrainCircuit,
   Sun, Moon, Image as ImageIcon, ImageOff, Settings2, Settings, ChevronDown, ChevronUp,
   ChevronsDownUp, ChevronsUpDown, Code2, Type as TypeIcon, Eye, EyeOff, Users,
-  Sparkles, MoreVertical, Copy, Check, FileDown, Globe, Bookmark, BookmarkCheck,
+  Sparkles, MoreVertical, Copy, Check, FileDown, Globe, Bookmark, BookmarkCheck, Pencil,
 } from "lucide-react";
 import { ModelAvatar, getModelFamily, getModelFamilyColors } from "@/components/ModelAvatar";
 import { SettingsDialog } from "@/components/SettingsDialog";
@@ -197,6 +197,8 @@ export function ChatPage() {
   const [changingModelOpen, setChangingModelOpen] = useState(false);
   const [draftModels, setDraftModels] = useState<string[]>([]);
   const [importOpen, setImportOpen] = useState(false);
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState("");
   const [importText, setImportText] = useState("");
   const [importError, setImportError] = useState<string | null>(null);
   const importFileRef = useRef<HTMLInputElement>(null);
@@ -826,7 +828,35 @@ export function ChatPage() {
           <div className="font-medium text-sm flex items-center gap-2 min-w-0">
             {activeConversation ? (
               <>
-                <span className="text-foreground truncate">{activeConversation.title}</span>
+                {editingTitle ? (
+                  <Input
+                    autoFocus
+                    className="h-7 text-sm px-2 w-48 min-w-0"
+                    value={titleDraft}
+                    onChange={(e) => setTitleDraft(e.target.value)}
+                    onBlur={() => {
+                      const trimmed = titleDraft.trim();
+                      if (trimmed && trimmed !== activeConversation.title) {
+                        patchConversation.mutate({ id: activeConversation.id, data: { title: trimmed } });
+                      }
+                      setEditingTitle(false);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") { (e.target as HTMLInputElement).blur(); }
+                      if (e.key === "Escape") { setEditingTitle(false); }
+                    }}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    className="group flex items-center gap-1 text-foreground truncate hover:text-foreground/80 transition-colors max-w-[200px]"
+                    title="点击编辑标题"
+                    onClick={() => { setTitleDraft(activeConversation.title); setEditingTitle(true); }}
+                  >
+                    <span className="truncate">{activeConversation.title}</span>
+                    <Pencil className="w-3 h-3 flex-shrink-0 opacity-0 group-hover:opacity-40 transition-opacity" />
+                  </button>
+                )}
                 {isRoundtable ? (
                   <span className="px-2 py-0.5 rounded-full bg-gradient-to-r from-sky-500/15 to-amber-500/15 border border-border text-xs flex items-center gap-1 flex-shrink-0 flex-wrap">
                     <Users className="w-3 h-3 flex-shrink-0" />
@@ -899,29 +929,27 @@ export function ChatPage() {
                   <FileDown className="w-3.5 h-3.5" />
                   导出 JSON
                 </Button>
-                {/* Token badge — one per roundtable model, one for single mode */}
-                {(isRoundtable ? rtModels : [activeConversation?.model ?? ""]).map((mId, i) => {
-                  const meta = getModelMeta(mId);
-                  const limit = meta?.contextWindow ?? DEFAULT_CONTEXT;
+                {/* Token badge — single, showing most-restrictive context window */}
+                {(() => {
+                  const modelIds = isRoundtable ? rtModels : [activeConversation?.model ?? ""];
+                  const limit = Math.min(...modelIds.map((mId) => getModelMeta(mId)?.contextWindow ?? DEFAULT_CONTEXT));
                   const ratio = totalTokens / limit;
                   const color = ratioColor(ratio);
-                  const tone = isRoundtable ? modelToneByIndex(i) : null;
-                  const label = getModelDisplay(mId)?.short ?? mId.split("/").pop() ?? mId;
+                  const tooltipModels = modelIds.map((mId) => {
+                    const m = getModelMeta(mId);
+                    return `${m?.short ?? mId}（上限 ${(m?.contextWindow ?? DEFAULT_CONTEXT).toLocaleString()}）`;
+                  }).join("、");
                   return (
                     <span
-                      key={mId}
                       className={`px-2.5 py-1 rounded-full text-xs font-mono border flex items-center gap-1.5 ${color}`}
-                      title={`${label} 上下文：${totalTokens.toLocaleString()} / ${limit.toLocaleString()}（约 ${(ratio * 100).toFixed(1)}%）`}
+                      title={`对话 Token 估算：${totalTokens.toLocaleString()} / ${limit.toLocaleString()}（约 ${(ratio * 100).toFixed(1)}%）\n${tooltipModels}`}
                     >
-                      {isRoundtable && (
-                        <span className={`${tone?.text} font-semibold opacity-80 mr-0.5`}>{label}</span>
-                      )}
                       <span className="opacity-70">≈</span>
                       <span className="font-semibold">{formatTokens(totalTokens)}</span>
                       <span className="opacity-60">/ {formatTokens(limit)}</span>
                     </span>
                   );
-                })}
+                })()}
               </>
             )}
             {activeConversation && (

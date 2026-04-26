@@ -271,16 +271,27 @@ router.get("/openrouter/conversations/:id", async (req, res) => {
 router.patch("/openrouter/conversations/:id", async (req, res) => {
   const id = parseInt(req.params.id, 10);
   if (!Number.isFinite(id)) { res.status(400).json({ error: "Invalid id" }); return; }
-  const { model, secondaryModel } = req.body ?? {};
-  if (!model || typeof model !== "string") {
-    res.status(400).json({ error: "model is required" }); return;
+  const { model, secondaryModel, title } = req.body ?? {};
+  const patch: Record<string, unknown> = {};
+  if (model !== undefined) {
+    if (typeof model !== "string" || !model) {
+      res.status(400).json({ error: "model must be a non-empty string" }); return;
+    }
+    patch.model = model;
+    patch.secondaryModel = typeof secondaryModel === "string" ? secondaryModel : null;
+  }
+  if (title !== undefined) {
+    if (typeof title !== "string" || !title.trim()) {
+      res.status(400).json({ error: "title must be a non-empty string" }); return;
+    }
+    patch.title = title.trim();
+  }
+  if (Object.keys(patch).length === 0) {
+    res.status(400).json({ error: "Nothing to update" }); return;
   }
   const [updated] = await db
     .update(conversations)
-    .set({
-      model,
-      secondaryModel: typeof secondaryModel === "string" ? secondaryModel : null,
-    })
+    .set(patch)
     .where(eq(conversations.id, id))
     .returning();
   if (!updated) { res.status(404).json({ error: "Conversation not found" }); return; }
