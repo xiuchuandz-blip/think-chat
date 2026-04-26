@@ -20,7 +20,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Input } from "@/components/ui/input";
 import {
-  Plus, MessageSquare, Trash2, Send, Loader2, Bot, User, BrainCircuit,
+  Plus, MessageSquare, Trash2, Send, Loader2, Bot, User, BrainCircuit, Square,
   Sun, Moon, Image as ImageIcon, ImageOff, Settings2, Settings, ChevronDown, ChevronUp,
   ChevronsDownUp, ChevronsUpDown, Code2, Type as TypeIcon, Eye, EyeOff, Users,
   Sparkles, MoreVertical, Copy, Check, FileDown, Globe, Bookmark, BookmarkCheck, Pencil,
@@ -626,7 +626,7 @@ export function ChatPage() {
     }
   };
 
-  const { sendMessage, isStreaming, streamedContent, streamingModel, streamError, clearError } = useChatStream();
+  const { sendMessage, isStreaming, streamedContent, streamingModel, streamError, clearError, stopStream } = useChatStream();
 
   const updateMessage = useUpdateOpenrouterMessage({
     mutation: {
@@ -1830,6 +1830,18 @@ export function ChatPage() {
                 )}
               </div>
               <div className="flex items-center gap-1.5 flex-shrink-0">
+                {isStreaming && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-9 px-3 rounded-lg shadow-sm border-destructive/60 text-destructive hover:bg-destructive/10"
+                    onClick={stopStream}
+                    title="中断当前生成"
+                  >
+                    <Square className="w-3.5 h-3.5 mr-1 fill-current" />
+                    停止
+                  </Button>
+                )}
                 {(isRoundtable ||
                   (!activeConversationId && conversationMode === "roundtable")) ? (
                   <>
