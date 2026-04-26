@@ -23,8 +23,7 @@ import {
   Plus, MessageSquare, Trash2, Send, Loader2, Bot, User, BrainCircuit,
   Sun, Moon, Image as ImageIcon, ImageOff, Settings2, Settings, ChevronDown, ChevronUp,
   ChevronsDownUp, ChevronsUpDown, Code2, Type as TypeIcon, Eye, EyeOff, Users,
-
-  Sparkles, MoreVertical, Copy, Check, FileDown, Globe,
+  Sparkles, MoreVertical, Copy, Check, FileDown, Globe, Bookmark, BookmarkCheck,
 } from "lucide-react";
 import { ModelAvatar, getModelFamily, getModelFamilyColors } from "@/components/ModelAvatar";
 import { SettingsDialog } from "@/components/SettingsDialog";
@@ -211,6 +210,30 @@ export function ChatPage() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   const [collapsedMsgs, setCollapsedMsgs] = useState<Set<number>>(new Set());
+
+  // Per-conversation highlighted messages, persisted in localStorage
+  const [highlightedMsgs, setHighlightedMsgs] = useState<Set<number>>(() => new Set());
+
+  // Load/save highlights whenever active conversation changes
+  useEffect(() => {
+    if (!activeConversationId) { setHighlightedMsgs(new Set()); return; }
+    try {
+      const raw = localStorage.getItem(`highlights-${activeConversationId}`);
+      setHighlightedMsgs(raw ? new Set(JSON.parse(raw) as number[]) : new Set());
+    } catch { setHighlightedMsgs(new Set()); }
+  }, [activeConversationId]);
+
+  const toggleHighlight = (id: number) => {
+    setHighlightedMsgs((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      try {
+        if (activeConversationId)
+          localStorage.setItem(`highlights-${activeConversationId}`, JSON.stringify([...next]));
+      } catch {}
+      return next;
+    });
+  };
 
   const toggleCollapse = (id: number) => {
     setCollapsedMsgs((prev) => {
@@ -1199,6 +1222,7 @@ export function ChatPage() {
                 const canCollapse = isLongMessage(msg.content);
                 const isCollapsed = canCollapse && collapsedMsgs.has(msg.id);
                 const isHidden = !!msg.hidden;
+                const isHighlighted = highlightedMsgs.has(msg.id);
                 const msgModelId = !isUser && msg.model ? msg.model : null;
                 const rtIdx = isRoundtable && msgModelId ? rtModels.indexOf(msgModelId) : -1;
                 // In roundtable, use position-based palette; in single, use model-family colors
@@ -1217,20 +1241,24 @@ export function ChatPage() {
                     data-msg-id={msg.id}
                     className={`flex gap-4 scroll-mt-4 transition-opacity ${
                       isUser ? "justify-end" : "justify-start"
-                    } ${isHidden ? "opacity-50" : ""}`}
+                    } ${isHidden ? "opacity-50" : ""} ${isHighlighted ? "relative" : ""}`}
                   >
+                    {/* Highlight left-bar indicator */}
+                    {isHighlighted && !isUser && (
+                      <div className="absolute -left-2 top-0 bottom-0 w-0.5 rounded-full bg-yellow-400/80" />
+                    )}
                     {!isUser && (
                       <ModelAvatar modelId={msgModelId} size="md" />
                     )}
                     <div
                       className={`max-w-[85%] min-w-0 rounded-2xl px-4 py-3 group/bubble relative ${
                         isUser
-                          ? "bg-primary/10 text-foreground border border-primary/20 shadow-sm"
+                          ? `bg-primary/10 text-foreground border shadow-sm ${isHighlighted ? "border-yellow-400/70 ring-1 ring-yellow-400/40" : "border-primary/20"}`
                           : isRoundtable
-                            ? `${tone.bg} backdrop-blur-sm border ${tone.border} text-foreground shadow-sm`
+                            ? `${tone.bg} backdrop-blur-sm border ${isHighlighted ? "border-yellow-400/70 ring-1 ring-yellow-400/40" : tone.border} text-foreground shadow-sm`
                             : familyColors
-                              ? `${familyColors.bg} backdrop-blur-sm border ${familyColors.ring} text-foreground shadow-sm`
-                              : "bg-card/70 backdrop-blur-sm border border-border text-foreground shadow-sm"
+                              ? `${familyColors.bg} backdrop-blur-sm border ${isHighlighted ? "border-yellow-400/70 ring-1 ring-yellow-400/40" : familyColors.ring} text-foreground shadow-sm`
+                              : `bg-card/70 backdrop-blur-sm border text-foreground shadow-sm ${isHighlighted ? "border-yellow-400/70 ring-1 ring-yellow-400/40" : "border-border"}`
                       }`}
                     >
                       {/* Model label + hide toggle row */}
@@ -1245,6 +1273,23 @@ export function ChatPage() {
                             </span>
                           )}
                         </div>
+                        <div className="flex items-center gap-0.5">
+                          {/* Bookmark / highlight quick button */}
+                          <button
+                            type="button"
+                            title={isHighlighted ? "取消标记" : "标记此消息"}
+                            onClick={() => toggleHighlight(msg.id)}
+                            className={`p-1 rounded transition-all ${
+                              isHighlighted
+                                ? "opacity-80 text-yellow-400 hover:opacity-100"
+                                : "opacity-0 group-hover/bubble:opacity-40 hover:!opacity-80 text-yellow-400"
+                            }`}
+                          >
+                            {isHighlighted
+                              ? <BookmarkCheck className="w-3.5 h-3.5" />
+                              : <Bookmark className="w-3.5 h-3.5" />
+                            }
+                          </button>
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <button
@@ -1293,15 +1338,22 @@ export function ChatPage() {
                             </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
-                      </div>
+                        </div>{/* end button-group */}
+                      </div>{/* end header row */}
 
                       <div className="relative">
                         <div
-                          className={`chat-md prose ${proseClass} prose-sm max-w-none ${
+                          className={`${isHidden ? "line-through decoration-muted-foreground/40" : ""} ${
                             isCollapsed ? "max-h-[5rem] overflow-hidden" : ""
-                          } ${isHidden ? "line-through decoration-muted-foreground/40" : ""}`}
+                          }`}
                         >
-                          <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
+                          {isUser ? (
+                            <p className="text-sm leading-relaxed whitespace-pre-wrap">{msg.content}</p>
+                          ) : (
+                            <div className={`chat-md prose ${proseClass} prose-sm max-w-none`}>
+                              <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
+                            </div>
+                          )}
                         </div>
                         {isCollapsed && (
                           <div
