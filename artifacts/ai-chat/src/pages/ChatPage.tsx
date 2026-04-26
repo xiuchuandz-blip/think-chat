@@ -62,6 +62,61 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 
+type TextHighlight = { id: string; messageId: number; text: string };
+
+type HastNode = { type: string; value?: string; tagName?: string; properties?: Record<string, unknown>; children?: HastNode[] };
+type HastSeg = { text: string; hlId: string | null };
+
+function splitByHighlights(text: string, highlights: TextHighlight[]): HastSeg[] {
+  let segs: HastSeg[] = [{ text, hlId: null }];
+  for (const hl of highlights) {
+    if (!hl.text) continue;
+    const next: HastSeg[] = [];
+    for (const seg of segs) {
+      if (seg.hlId !== null) { next.push(seg); continue; }
+      const parts = seg.text.split(hl.text);
+      for (let i = 0; i < parts.length; i++) {
+        if (parts[i]) next.push({ text: parts[i], hlId: null });
+        if (i < parts.length - 1) next.push({ text: hl.text, hlId: hl.id });
+      }
+    }
+    segs = next;
+  }
+  return segs;
+}
+
+function processHastNode(node: HastNode, highlights: TextHighlight[], insideCode = false) {
+  if (!node.children) return;
+  const isCode = node.tagName === "code" || node.tagName === "pre";
+  const newChildren: HastNode[] = [];
+  for (const child of node.children) {
+    if (child.type === "text" && !insideCode && !isCode && child.value) {
+      const segs = splitByHighlights(child.value, highlights);
+      if (segs.length === 1 && segs[0].hlId === null) {
+        newChildren.push(child);
+      } else {
+        for (const seg of segs) {
+          if (seg.hlId !== null) {
+            newChildren.push({ type: "element", tagName: "mark", properties: { className: ["chat-hl"], "data-hl-id": seg.hlId }, children: [{ type: "text", value: seg.text }] });
+          } else {
+            newChildren.push({ type: "text", value: seg.text });
+          }
+        }
+      }
+    } else {
+      newChildren.push(child);
+      processHastNode(child, highlights, insideCode || isCode);
+    }
+  }
+  node.children = newChildren;
+}
+
+function makeHighlightPlugin(highlights: TextHighlight[]) {
+  return () => (tree: HastNode) => {
+    if (highlights.length) processHastNode(tree, highlights);
+  };
+}
+
 const MODELS = [
   { id: "google/gemini-3.1-pro-preview", name: "Gemini 3.1 Pro", short: "Gemini", contextWindow: 1_000_000 },
   { id: "anthropic/claude-opus-4.6", name: "Claude Opus 4.6", short: "Claude", contextWindow: 200_000 },
@@ -267,7 +322,6 @@ export function ChatPage() {
   };
 
   // ── Text-span highlights ────────────────────────────────────────────────
-  type TextHighlight = { id: string; messageId: number; text: string };
   const [textHighlights, setTextHighlights] = useState<TextHighlight[]>([]);
   const [selectionPopup, setSelectionPopup] = useState<{ messageId: number; x: number; y: number; text: string } | null>(null);
   const [highlightPanelOpen, setHighlightPanelOpen] = useState(false);
@@ -302,23 +356,6 @@ export function ChatPage() {
       saveTextHighlights(next);
       return next;
     });
-  };
-
-  // Escape HTML special chars (for safe injection into rehypeRaw markdown)
-  const escapeHtml = (s: string) =>
-    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-
-  // Inject <mark> tags into raw markdown/text for highlighted spans
-  const injectMarkHighlights = (content: string, highlights: TextHighlight[]): string => {
-    if (!highlights.length) return content;
-    let result = content;
-    const seen = new Set<string>();
-    for (const h of highlights) {
-      if (seen.has(h.text) || !h.text) continue;
-      seen.add(h.text);
-      result = result.split(h.text).join(`<mark class="chat-hl" data-hl-id="${escapeHtml(h.id)}">${escapeHtml(h.text)}</mark>`);
-    }
-    return result;
   };
 
   // Dismiss selection popup when clicking outside of it
@@ -1622,7 +1659,6 @@ export function ChatPage() {
                       <div className="relative">
                         {(() => {
                           const msgHls = textHighlights.filter(h => h.messageId === msg.id);
-                          const processedContent = msgHls.length > 0 ? injectMarkHighlights(msg.content, msgHls) : msg.content;
                           return (
                             <div
                               className={`${isHidden ? "line-through decoration-muted-foreground/40" : ""} ${
@@ -1635,7 +1671,7 @@ export function ChatPage() {
                                 </p>
                               ) : (
                                 <div className={`chat-md prose ${proseClass} prose-sm max-w-none`}>
-                                  <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]}>{processedContent}</ReactMarkdown>
+                                  <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw, makeHighlightPlugin(msgHls)]}>{msg.content}</ReactMarkdown>
                                 </div>
                               )}
                             </div>
