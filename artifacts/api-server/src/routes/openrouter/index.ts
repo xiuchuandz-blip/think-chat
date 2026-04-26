@@ -417,14 +417,31 @@ router.post("/openrouter/conversations/bulk-import", async (req, res) => {
     );
 
     if (convMsgs.length > 0) {
+      // Infer model for assistant messages that have no stored model field.
+      // Single mode → primary model; roundtable → alternate primary / secondary in order.
+      const roundtableModels = getRoundtableModels(newConvo);
+      let assistantTurn = 0;
       await db.insert(messages).values(
-        convMsgs.map((m: { role: string; content: string; model?: string | null; hidden?: boolean }) => ({
-          conversationId: newConvo.id,
-          role: m.role,
-          content: m.content,
-          model: m.model ?? null,
-          hidden: m.hidden ?? false,
-        })),
+        convMsgs.map((m: { role: string; content: string; model?: string | null; hidden?: boolean }) => {
+          let inferredModel: string | null = m.model ?? null;
+          if (m.role === "assistant" && inferredModel === null) {
+            if (roundtableModels.length >= 2) {
+              // Roundtable: cycle through all participant models in order
+              inferredModel = roundtableModels[assistantTurn % roundtableModels.length];
+            } else {
+              // Single / legacy: all assistant messages belong to the primary model
+              inferredModel = newConvo.model;
+            }
+          }
+          if (m.role === "assistant") assistantTurn++;
+          return {
+            conversationId: newConvo.id,
+            role: m.role,
+            content: m.content,
+            model: inferredModel,
+            hidden: m.hidden ?? false,
+          };
+        }),
       );
     }
 
