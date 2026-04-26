@@ -442,7 +442,12 @@ export function ChatPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(parsed),
       });
-      if (!res.ok) throw new Error(await res.text());
+      if (!res.ok) {
+        const msg = res.status === 413
+          ? "文件过大，请联系管理员调整上传限制。"
+          : await res.text();
+        throw new Error(msg);
+      }
       const result = await res.json() as { imported: number; conversations: Array<{ newId: number; title: string }> };
       setImportOpen(false);
       setImportText("");
