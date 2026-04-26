@@ -321,6 +321,18 @@ export function ChatPage() {
     return result;
   };
 
+  // Dismiss selection popup when clicking outside of it
+  useEffect(() => {
+    if (!selectionPopup) return;
+    const handler = (e: MouseEvent) => {
+      const popup = document.querySelector("[data-popup='text-highlight']");
+      if (popup && popup.contains(e.target as Node)) return;
+      setSelectionPopup(null);
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [selectionPopup]);
+
   // Handle text selection inside a message bubble
   const handleMsgMouseUp = (e: React.MouseEvent<HTMLDivElement>) => {
     const sel = window.getSelection();
@@ -1152,6 +1164,7 @@ export function ChatPage() {
         {/* Selection-to-highlight popup */}
         {selectionPopup && (
           <div
+            data-popup="text-highlight"
             className="fixed z-50 flex items-center gap-1"
             style={{ left: selectionPopup.x - 36, top: selectionPopup.y - 40 }}
           >
@@ -1239,7 +1252,6 @@ export function ChatPage() {
             setScrollEl(el);
           }}
           onMouseUp={handleMsgMouseUp}
-          onClick={() => setSelectionPopup(null)}
         >
           {!activeConversationId && (
             <div className="min-h-full flex flex-col items-center justify-center text-center max-w-xl mx-auto space-y-4 py-8">
