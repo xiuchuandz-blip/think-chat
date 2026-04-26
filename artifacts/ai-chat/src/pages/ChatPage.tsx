@@ -23,8 +23,10 @@ import {
   Plus, MessageSquare, Trash2, Send, Loader2, Bot, User, BrainCircuit,
   Sun, Moon, Image as ImageIcon, ImageOff, Settings2, Settings, ChevronDown, ChevronUp,
   ChevronsDownUp, ChevronsUpDown, Code2, Type as TypeIcon, Eye, EyeOff, Users,
+
   Sparkles, MoreVertical, Copy, Check, FileDown, Globe,
 } from "lucide-react";
+import { ModelAvatar, getModelFamily, getModelFamilyColors } from "@/components/ModelAvatar";
 import { SettingsDialog } from "@/components/SettingsDialog";
 import {
   type Provider,
@@ -1199,7 +1201,15 @@ export function ChatPage() {
                 const isHidden = !!msg.hidden;
                 const msgModelId = !isUser && msg.model ? msg.model : null;
                 const rtIdx = isRoundtable && msgModelId ? rtModels.indexOf(msgModelId) : -1;
-                const tone: Tone = isUser ? DEFAULT_TONE : (isRoundtable && rtIdx >= 0 ? modelToneByIndex(rtIdx) : DEFAULT_TONE);
+                // In roundtable, use position-based palette; in single, use model-family colors
+                const familyColors = msgModelId ? getModelFamilyColors(getModelFamily(msgModelId)) : null;
+                const tone: Tone = isUser
+                  ? DEFAULT_TONE
+                  : isRoundtable && rtIdx >= 0
+                    ? modelToneByIndex(rtIdx)
+                    : familyColors
+                      ? familyColors
+                      : DEFAULT_TONE;
                 const msgLabel = msgModelId ? (getModelDisplay(msgModelId)?.short ?? msgModelId.split("/").pop() ?? msgModelId) : null;
                 return (
                   <div
@@ -1210,12 +1220,7 @@ export function ChatPage() {
                     } ${isHidden ? "opacity-50" : ""}`}
                   >
                     {!isUser && (
-                      <div
-                        className={`w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 ring-1 ${tone.bg} ${tone.ring}`}
-                        title={msgLabel ?? "AI"}
-                      >
-                        <Bot className={`w-4 h-4 ${tone.text}`} />
-                      </div>
+                      <ModelAvatar modelId={msgModelId} size="md" />
                     )}
                     <div
                       className={`max-w-[85%] min-w-0 rounded-2xl px-4 py-3 group/bubble relative ${
@@ -1223,14 +1228,16 @@ export function ChatPage() {
                           ? "bg-primary/10 text-foreground border border-primary/20 shadow-sm"
                           : isRoundtable
                             ? `${tone.bg} backdrop-blur-sm border ${tone.border} text-foreground shadow-sm`
-                            : "bg-card/70 backdrop-blur-sm border border-border text-foreground shadow-sm"
+                            : familyColors
+                              ? `${familyColors.bg} backdrop-blur-sm border ${familyColors.ring} text-foreground shadow-sm`
+                              : "bg-card/70 backdrop-blur-sm border border-border text-foreground shadow-sm"
                       }`}
                     >
                       {/* Model label + hide toggle row */}
                       <div className="flex items-center justify-between gap-2 mb-1.5 -mt-0.5">
                         <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider opacity-70">
                           {!isUser && msgLabel && (
-                            <span className={isRoundtable ? tone.text : "text-muted-foreground"}>{msgLabel}</span>
+                            <span className={tone.text}>{msgLabel}</span>
                           )}
                           {isHidden && (
                             <span className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground border border-border normal-case tracking-normal">
@@ -1341,19 +1348,20 @@ export function ChatPage() {
               {isStreaming && streamedContent && (() => {
                 const strmIdx = isRoundtable && streamingModel ? rtModels.indexOf(streamingModel) : -1;
                 const sTone = isRoundtable && strmIdx >= 0 ? modelToneByIndex(strmIdx) : DEFAULT_TONE;
+                const sFamilyColors = streamingModel ? getModelFamilyColors(getModelFamily(streamingModel)) : null;
                 const sLabel = streamingModel ? (getModelDisplay(streamingModel)?.short ?? streamingModel.split("/").pop() ?? streamingModel) : null;
                 return (
                   <div className="flex gap-4 justify-start">
-                    <div className={`w-8 h-8 rounded-full ${sTone.bg} ring-1 ${sTone.ring} flex items-center justify-center flex-shrink-0`}>
-                      <Bot className={`w-4 h-4 ${sTone.text}`} />
-                    </div>
+                    <ModelAvatar modelId={streamingModel} size="md" />
                     <div className={`max-w-[85%] min-w-0 rounded-2xl px-4 py-3 ${
                       isRoundtable
                         ? `${sTone.bg} backdrop-blur-sm border ${sTone.border}`
-                        : "bg-card/70 backdrop-blur-sm border border-border"
+                        : sFamilyColors
+                          ? `${sFamilyColors.bg} backdrop-blur-sm border ${sFamilyColors.ring}`
+                          : "bg-card/70 backdrop-blur-sm border border-border"
                     } text-foreground shadow-sm`}>
                       {sLabel && (
-                        <div className={`text-[10px] font-medium uppercase tracking-wider mb-1.5 -mt-0.5 ${isRoundtable ? sTone.text : "text-muted-foreground"}`}>
+                        <div className={`text-[10px] font-medium uppercase tracking-wider mb-1.5 -mt-0.5 ${isRoundtable ? sTone.text : sFamilyColors ? sFamilyColors.text : "text-muted-foreground"}`}>
                           {sLabel}
                         </div>
                       )}
@@ -1368,9 +1376,7 @@ export function ChatPage() {
 
               {streamError && !isStreaming && (
                 <div className="flex gap-4 justify-start">
-                  <div className="w-8 h-8 rounded-full bg-destructive/10 ring-1 ring-destructive/30 flex items-center justify-center flex-shrink-0">
-                    <Bot className="w-4 h-4 text-destructive" />
-                  </div>
+                  <ModelAvatar modelId={streamingModel} size="md" />
                   <div className="max-w-[85%] rounded-2xl px-4 py-3 bg-destructive/10 border border-destructive/30 text-foreground shadow-sm">
                     <div className="text-sm">
                       <strong className="text-destructive">连接模型失败：</strong>
@@ -1394,9 +1400,7 @@ export function ChatPage() {
 
               {isStreaming && !streamedContent && (
                 <div className="flex gap-4 justify-start">
-                  <div className="w-8 h-8 rounded-full bg-primary/10 ring-1 ring-primary/20 flex items-center justify-center flex-shrink-0">
-                    <Bot className="w-4 h-4 text-primary" />
-                  </div>
+                  <ModelAvatar modelId={streamingModel} size="md" />
                   <div className="rounded-2xl px-4 py-3 bg-card/70 backdrop-blur-sm border border-border">
                     <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />
                   </div>
