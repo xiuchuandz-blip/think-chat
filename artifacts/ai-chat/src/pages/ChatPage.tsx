@@ -49,6 +49,7 @@ import {
 } from "@/components/ui/select";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import rehypeRaw from "rehype-raw";
 import { MessageOutline } from "@/components/MessageOutline";
 import {
   AlertDialog,
@@ -135,6 +136,34 @@ function formatTokens(n: number): string {
   if (n < 10_000) return `${(n / 1000).toFixed(2)}k`;
   if (n < 1_000_000) return `${(n / 1000).toFixed(1)}k`;
   return `${(n / 1_000_000).toFixed(2)}M`;
+}
+
+// Render plain text with text-span highlights as React nodes (safe, no innerHTML)
+function renderPlainWithHighlights(
+  text: string,
+  highlights: Array<{ id: string; text: string }>,
+): React.ReactNode {
+  if (!highlights.length) return text;
+  type Seg = { text: string; hlId?: string };
+  let segments: Seg[] = [{ text }];
+  for (const hl of highlights) {
+    if (!hl.text) continue;
+    const expanded: Seg[] = [];
+    for (const seg of segments) {
+      if (seg.hlId) { expanded.push(seg); continue; }
+      const parts = seg.text.split(hl.text);
+      for (let i = 0; i < parts.length; i++) {
+        if (parts[i]) expanded.push({ text: parts[i] });
+        if (i < parts.length - 1) expanded.push({ text: hl.text, hlId: hl.id });
+      }
+    }
+    segments = expanded;
+  }
+  return segments.map((seg, i) =>
+    seg.hlId
+      ? <mark key={i} className="chat-hl" data-hl-id={seg.hlId}>{seg.text}</mark>
+      : <React.Fragment key={i}>{seg.text}</React.Fragment>
+  );
 }
 
 function formatRelativeTime(input: string | Date): string {
@@ -235,6 +264,89 @@ export function ChatPage() {
       } catch {}
       return next;
     });
+  };
+
+  // ── Text-span highlights ────────────────────────────────────────────────
+  type TextHighlight = { id: string; messageId: number; text: string };
+  const [textHighlights, setTextHighlights] = useState<TextHighlight[]>([]);
+  const [selectionPopup, setSelectionPopup] = useState<{ messageId: number; x: number; y: number; text: string } | null>(null);
+  const [highlightPanelOpen, setHighlightPanelOpen] = useState(false);
+
+  useEffect(() => {
+    setSelectionPopup(null);
+    if (!activeConversationId) { setTextHighlights([]); return; }
+    try {
+      const raw = localStorage.getItem(`text-spans-${activeConversationId}`);
+      setTextHighlights(raw ? (JSON.parse(raw) as TextHighlight[]) : []);
+    } catch { setTextHighlights([]); }
+  }, [activeConversationId]);
+
+  const saveTextHighlights = (hs: TextHighlight[]) => {
+    try {
+      if (activeConversationId)
+        localStorage.setItem(`text-spans-${activeConversationId}`, JSON.stringify(hs));
+    } catch {}
+  };
+
+  const addTextHighlight = (hl: TextHighlight) => {
+    setTextHighlights((prev) => {
+      const next = [...prev, hl];
+      saveTextHighlights(next);
+      return next;
+    });
+  };
+
+  const removeTextHighlight = (id: string) => {
+    setTextHighlights((prev) => {
+      const next = prev.filter((h) => h.id !== id);
+      saveTextHighlights(next);
+      return next;
+    });
+  };
+
+  // Escape HTML special chars (for safe injection into rehypeRaw markdown)
+  const escapeHtml = (s: string) =>
+    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+  // Inject <mark> tags into raw markdown/text for highlighted spans
+  const injectMarkHighlights = (content: string, highlights: TextHighlight[]): string => {
+    if (!highlights.length) return content;
+    let result = content;
+    const seen = new Set<string>();
+    for (const h of highlights) {
+      if (seen.has(h.text) || !h.text) continue;
+      seen.add(h.text);
+      result = result.split(h.text).join(`<mark class="chat-hl" data-hl-id="${escapeHtml(h.id)}">${escapeHtml(h.text)}</mark>`);
+    }
+    return result;
+  };
+
+  // Handle text selection inside a message bubble
+  const handleMsgMouseUp = (e: React.MouseEvent<HTMLDivElement>) => {
+    const sel = window.getSelection();
+    const selectedText = sel?.toString().trim() ?? "";
+    if (!selectedText || selectedText.length < 2) { setSelectionPopup(null); return; }
+    // Walk up to find data-msg-id
+    let el: Element | null = sel!.anchorNode?.parentElement ?? null;
+    while (el && !el.getAttribute("data-msg-id")) el = el.parentElement;
+    const msgId = el ? parseInt(el.getAttribute("data-msg-id") ?? "", 10) : NaN;
+    if (!Number.isFinite(msgId)) { setSelectionPopup(null); return; }
+    setSelectionPopup({ messageId: msgId, text: selectedText, x: e.clientX, y: e.clientY });
+  };
+
+  // Scroll to and flash a highlight span
+  const navigateToHighlight = (hl: TextHighlight) => {
+    const msgEl = document.querySelector(`[data-msg-id="${hl.messageId}"]`);
+    if (msgEl) msgEl.scrollIntoView({ behavior: "smooth", block: "center" });
+    setTimeout(() => {
+      const markEl = document.querySelector(`mark[data-hl-id="${hl.id}"]`);
+      if (markEl) {
+        markEl.scrollIntoView({ behavior: "smooth", block: "center" });
+        markEl.classList.remove("chat-hl-flash");
+        void (markEl as HTMLElement).offsetWidth; // reflow
+        markEl.classList.add("chat-hl-flash");
+      }
+    }, 350);
   };
 
   const toggleCollapse = (id: number) => {
@@ -952,6 +1064,18 @@ export function ChatPage() {
                 })()}
               </>
             )}
+            {activeConversation && textHighlights.length > 0 && (
+              <Button
+                size="sm"
+                variant={highlightPanelOpen ? "secondary" : "outline"}
+                className="h-7 text-xs gap-1"
+                onClick={() => setHighlightPanelOpen((v) => !v)}
+                title="标注导航"
+              >
+                <Bookmark className="w-3 h-3" />
+                标注 {textHighlights.length > 0 && <span className="font-bold">{textHighlights.length}</span>}
+              </Button>
+            )}
             {activeConversation && (
               <Button
                 size="sm"
@@ -1025,12 +1149,97 @@ export function ChatPage() {
           </div>
         </header>
 
+        {/* Selection-to-highlight popup */}
+        {selectionPopup && (
+          <div
+            className="fixed z-50 flex items-center gap-1"
+            style={{ left: selectionPopup.x - 36, top: selectionPopup.y - 40 }}
+          >
+            <button
+              type="button"
+              className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium bg-amber-400 text-amber-950 shadow-lg hover:bg-amber-300 transition-colors"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                const id = Math.random().toString(36).slice(2);
+                addTextHighlight({ id, messageId: selectionPopup.messageId, text: selectionPopup.text });
+                setSelectionPopup(null);
+                window.getSelection()?.removeAllRanges();
+              }}
+            >
+              <Bookmark className="w-3 h-3" />
+              高亮
+            </button>
+            <button
+              type="button"
+              className="p-1 rounded text-xs bg-muted text-muted-foreground hover:bg-muted/80 shadow"
+              onMouseDown={() => setSelectionPopup(null)}
+            >
+              ×
+            </button>
+          </div>
+        )}
+
+        {/* Highlight navigation panel */}
+        {highlightPanelOpen && activeConversation && (
+          <div className="absolute right-0 top-14 bottom-0 w-72 border-l border-border bg-background/97 backdrop-blur-md z-20 flex flex-col shadow-xl">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-border flex-shrink-0">
+              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                标注 · {textHighlights.length} 处
+              </span>
+              <button type="button" className="text-muted-foreground hover:text-foreground transition-colors text-sm" onClick={() => setHighlightPanelOpen(false)}>×</button>
+            </div>
+            {textHighlights.length === 0 ? (
+              <div className="flex-1 flex items-center justify-center text-xs text-muted-foreground/60 p-4 text-center">
+                还没有标注<br />选中文字后点「高亮」按钮即可添加
+              </div>
+            ) : (
+              <div className="flex-1 overflow-y-auto">
+                {textHighlights.map((hl, idx) => {
+                  const msgRole = messages?.find(m => m.id === hl.messageId)?.role;
+                  return (
+                    <div key={hl.id} className="group border-b border-border/50 last:border-0">
+                      <button
+                        type="button"
+                        className="w-full text-left px-4 py-3 hover:bg-accent/50 transition-colors"
+                        onClick={() => navigateToHighlight(hl)}
+                      >
+                        <div className="flex items-start gap-2">
+                          <span className="flex-shrink-0 mt-0.5 text-[10px] font-mono text-muted-foreground/50 w-4 text-right">{idx + 1}</span>
+                          <div className="min-w-0 flex-1">
+                            <span className="text-xs leading-relaxed line-clamp-3 block">
+                              {hl.text.length <= 200
+                                ? <mark className="chat-hl">{hl.text}</mark>
+                                : <><mark className="chat-hl">{hl.text.slice(0, 200)}</mark>…</>
+                              }
+                            </span>
+                            <span className="text-[10px] text-muted-foreground/50 mt-1 block">
+                              {msgRole === "user" ? "你" : "助手"}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="opacity-0 group-hover:opacity-60 hover:!opacity-100 text-destructive transition-opacity flex-shrink-0 text-sm leading-none mt-0.5"
+                            onClick={(e) => { e.stopPropagation(); removeTextHighlight(hl.id); }}
+                            title="删除标注"
+                          >×</button>
+                        </div>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         <div
           className="flex-1 overflow-y-auto p-6"
           ref={(el) => {
             scrollRef.current = el;
             setScrollEl(el);
           }}
+          onMouseUp={handleMsgMouseUp}
+          onClick={() => setSelectionPopup(null)}
         >
           {!activeConversationId && (
             <div className="min-h-full flex flex-col items-center justify-center text-center max-w-xl mx-auto space-y-4 py-8">
@@ -1399,19 +1608,27 @@ export function ChatPage() {
                       </div>{/* end header row */}
 
                       <div className="relative">
-                        <div
-                          className={`${isHidden ? "line-through decoration-muted-foreground/40" : ""} ${
-                            isCollapsed ? "max-h-[5rem] overflow-hidden" : ""
-                          }`}
-                        >
-                          {isUser ? (
-                            <p className="text-sm leading-relaxed whitespace-pre-wrap">{msg.content}</p>
-                          ) : (
-                            <div className={`chat-md prose ${proseClass} prose-sm max-w-none`}>
-                              <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
+                        {(() => {
+                          const msgHls = textHighlights.filter(h => h.messageId === msg.id);
+                          const processedContent = msgHls.length > 0 ? injectMarkHighlights(msg.content, msgHls) : msg.content;
+                          return (
+                            <div
+                              className={`${isHidden ? "line-through decoration-muted-foreground/40" : ""} ${
+                                isCollapsed ? "max-h-[5rem] overflow-hidden" : ""
+                              }`}
+                            >
+                              {isUser ? (
+                                <p className="text-sm leading-relaxed whitespace-pre-wrap">
+                                  {renderPlainWithHighlights(msg.content, msgHls)}
+                                </p>
+                              ) : (
+                                <div className={`chat-md prose ${proseClass} prose-sm max-w-none`}>
+                                  <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]}>{processedContent}</ReactMarkdown>
+                                </div>
+                              )}
                             </div>
-                          )}
-                        </div>
+                          );
+                        })()}
                         {isCollapsed && (
                           <div
                             className="absolute inset-x-0 bottom-0 h-10 pointer-events-none rounded-b"

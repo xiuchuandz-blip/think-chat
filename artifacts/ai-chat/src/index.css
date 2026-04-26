@@ -290,6 +290,30 @@
   margin: 0.5em 0;
 }
 
+/* ── Text highlight spans (injected via <mark class="chat-hl">) ── */
+mark.chat-hl {
+  background: rgba(251, 191, 36, 0.35); /* amber-400/35 */
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+  border-bottom: 1.5px solid rgba(251, 191, 36, 0.6);
+  text-decoration: none;
+  cursor: default;
+}
+.light mark.chat-hl {
+  background: rgba(251, 191, 36, 0.45);
+  border-bottom-color: rgba(180, 130, 0, 0.7);
+}
+
+@keyframes hl-flash {
+  0%   { background: rgba(251, 191, 36, 0.75); }
+  60%  { background: rgba(251, 191, 36, 0.75); }
+  100% { background: rgba(251, 191, 36, 0.35); }
+}
+mark.chat-hl.chat-hl-flash {
+  animation: hl-flash 1.2s ease-out forwards;
+}
+
 /* Ink-wash background overlay */
 .ink-bg {
   position: relative;
