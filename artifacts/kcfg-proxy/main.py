@@ -408,13 +408,20 @@ async def _record_usage(account: dict, input_chars: int, output_chars: int, clie
     asyncio.create_task(_save_usage_stats())
 
 
+def _chars_to_tokens(chars: int) -> int:
+    """将字符数估算为 token 数（中英混合约 3 字符/token）"""
+    return max(1, round(chars / 3))
+
+
 async def _tracking_stream(
     stream: AsyncGenerator[str, None],
     account: dict,
     input_chars: int,
     client_key: Optional[str] = None,
+    stream_id: Optional[str] = None,
+    model_name: Optional[str] = None,
 ) -> AsyncGenerator[str, None]:
-    """包装 openai SSE 流，在结束时记录 token 使用统计"""
+    """包装 openai SSE 流，在结束时记录 token 使用统计并注入 usage chunk"""
     output_chars = 0
     try:
         async for line in stream:
@@ -427,6 +434,23 @@ async def _tracking_stream(
                             output_chars += len(delta["content"])
                 except Exception:
                     pass
+            if line.strip() == "data: [DONE]":
+                # 在 [DONE] 之前注入带 usage 的最终块
+                prompt_tokens = _chars_to_tokens(input_chars)
+                completion_tokens = _chars_to_tokens(output_chars)
+                usage_chunk = {
+                    "id": stream_id or f"chatcmpl-{uuid.uuid4().hex}",
+                    "object": "chat.completion.chunk",
+                    "created": int(time.time()),
+                    "model": model_name or "",
+                    "choices": [],
+                    "usage": {
+                        "prompt_tokens": prompt_tokens,
+                        "completion_tokens": completion_tokens,
+                        "total_tokens": prompt_tokens + completion_tokens,
+                    },
+                }
+                yield f"data: {json.dumps(usage_chunk)}\n\n"
             yield line
     finally:
         await _record_usage(account, input_chars, output_chars, client_key)
@@ -1318,7 +1342,7 @@ async def chat_completions(
     # 返回流式或非流式响应
     if request.stream:
         return StreamingResponse(
-            _tracking_stream(openai_sse_stream, account, _input_chars, client_key),
+            _tracking_stream(openai_sse_stream, account, _input_chars, client_key, model_name=request.model),
             media_type="text/event-stream",
         )
     else:
@@ -1821,7 +1845,7 @@ async def messages_completions(
     openai_sse_stream = openai_stream_adapter(
         api_stream_generator(), openai_request.model, tools or []
     )
-    tracked_stream = _tracking_stream(openai_sse_stream, account, _input_chars, client_key)
+    tracked_stream = _tracking_stream(openai_sse_stream, account, _input_chars, client_key, model_name=openai_request.model)
 
     if openai_request.stream:
         anthropic_stream = openai_to_anthropic_stream_adapter(
