@@ -1113,11 +1113,16 @@ async def aggregate_stream_for_non_stream_response(
     reasoning_parts = []
     tool_calls_map = {}
     final_finish_reason = "stop"
+    final_usage: Optional[Dict[str, int]] = None
 
     async for sse_line in openai_sse_stream:
         if sse_line.startswith("data: ") and sse_line.strip() != "data: [DONE]":
             try:
                 data = json.loads(sse_line[6:].strip())
+                # Capture usage chunk (it has empty choices but a usage field)
+                if data.get("usage") and not data.get("choices"):
+                    final_usage = data["usage"]
+                    continue
                 if not data.get("choices"):
                     continue
 
@@ -1179,7 +1184,7 @@ async def aggregate_stream_for_non_stream_response(
             reasoning_content=full_reasoning,
         )
 
-    return ChatCompletionResponse(
+    response = ChatCompletionResponse(
         model=model_name,
         choices=[
             ChatCompletionChoice(
@@ -1188,6 +1193,9 @@ async def aggregate_stream_for_non_stream_response(
             )
         ],
     )
+    if final_usage:
+        response.usage = final_usage
+    return response
 
 
 def extract_text_content(content: Optional[Union[str, List[Dict[str, Any]]]]) -> str:
