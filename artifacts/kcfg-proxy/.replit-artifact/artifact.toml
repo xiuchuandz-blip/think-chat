@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/kcfg-proxy/"
+title = "kcfg Proxy"
+version = "1.0.0"
+id = "artifacts/kcfg-proxy"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/kcfg-proxy/" ]
+localPort = 20364
+
+[services.development]
+run = "pnpm --filter @workspace/kcfg-proxy run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/kcfg-proxy", "run", "build" ]
+publicDir = "artifacts/kcfg-proxy/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "20364"
+BASE_PATH = "/kcfg-proxy/"

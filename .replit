@@ -1,4 +1,4 @@
-modules = ["nodejs-24", "postgresql-16"]
+modules = ["nodejs-24", "postgresql-16", "python-3.11"]
 
 [deployment]
 router = "application"
@@ -20,6 +20,10 @@ author = "agent"
 task = "workflow.run"
 args = "Start application"
 
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "kcfg Python Proxy"
+
 [[workflows.workflow]]
 name = "Start application"
 author = "agent"
@@ -32,6 +36,17 @@ task = "shell.exec"
 args = "PORT=8080 pnpm --filter @workspace/api-server run dev & PORT=5173 BASE_PATH=/ pnpm --filter @workspace/ai-chat run dev"
 waitForPort = 5173
 
+[[workflows.workflow]]
+name = "kcfg Python Proxy"
+author = "agent"
+
+[workflows.workflow.metadata]
+outputType = "console"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "cd artifacts/kcfg-proxy && PORT=8000 python run.py"
+
 [agent]
 stack = "PNPM_WORKSPACE"
 expertMode = true
@@ -43,6 +58,7 @@ timeoutMs = 20000
 
 [nix]
 channel = "stable-25_05"
+packages = ["libxcrypt"]
 
 [[ports]]
 localPort = 5173
@@ -51,6 +67,10 @@ externalPort = 5173
 [[ports]]
 localPort = 5174
 externalPort = 3003
+
+[[ports]]
+localPort = 8000
+externalPort = 8000
 
 [[ports]]
 localPort = 8080
