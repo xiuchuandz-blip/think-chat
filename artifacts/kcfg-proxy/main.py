@@ -84,6 +84,8 @@ class AnthropicMessageRequest(BaseModel):
     top_p: Optional[float] = None
     tools: Optional[List[AnthropicTool]] = None
     stop_sequences: Optional[List[str]] = None
+    thinking: Optional[Dict[str, Any]] = None
+    output_config: Optional[Dict[str, Any]] = None
 
 
 # --- Anthropic-Compatible Response Models ---
@@ -196,6 +198,36 @@ def _load_bundled_defaults() -> dict:
 def resolve_model_alias(model_id: str) -> str:
     """将自定义模型别名解析为真实的 JetBrains profile ID"""
     return model_aliases.get(model_id, model_id)
+
+
+# JetBrains profile ID → native Anthropic model ID
+# Verified from /user/v5/llm/anthropic/v1/messages "Unsupported model" error list
+JB_PROFILE_TO_NATIVE_ANTHROPIC = {
+    "anthropic-claude-4-sonnet":   "claude-sonnet-4-20250514",
+    "anthropic-claude-4.1-opus":   "claude-opus-4-1-20250805",
+    "anthropic-claude-4-5-sonnet": "claude-sonnet-4-5-20250929",
+    "anthropic-claude-4-5-haiku":  "claude-haiku-4-5-20251001",
+    "anthropic-claude-4-5-opus":   "claude-opus-4-5-20251101",
+    "anthropic-claude-4-6-opus":   "claude-opus-4-6",
+    "anthropic-claude-4-6-sonnet": "claude-sonnet-4-6",
+    "anthropic-claude-4-7-opus":   "claude-opus-4-7",
+}
+
+# Claude 3.x models that support thinking type="enabled" + budget_tokens
+ANTHROPIC_EXTENDED_THINKING_MODELS = {
+    "claude-sonnet-4-20250514",  # Claude 3.7 Sonnet
+}
+
+# Claude 4.x+ models that use thinking type="adaptive" + output_config effort
+ANTHROPIC_ADAPTIVE_THINKING_MODELS = {
+    "claude-opus-4-1-20250805",
+    "claude-sonnet-4-5-20250929",
+    "claude-haiku-4-5-20251001",
+    "claude-opus-4-5-20251101",
+    "claude-opus-4-6",
+    "claude-sonnet-4-6",
+    "claude-opus-4-7",
+}
 
 
 def load_models():
@@ -927,10 +959,6 @@ async def openai_stream_adapter(
                     data = json.loads(line[6:])
                     event_type = data.get("type")
 
-                    # [DEBUG] print raw event type for every JetBrains stream event
-                    if model_name and "maxthinking" in model_name:
-                        print(f"[JB-RAW] event_type={event_type} keys={list(data.keys())} snippet={str(data)[:120]}")
-
                     if event_type == "Thinking":
                         thinking_content = data.get("content", "")
                         if thinking_content:
@@ -1537,10 +1565,101 @@ async def messages_completions(
     request: AnthropicMessageRequest, client_key: str = Depends(authenticate_any_client)
 ):
     """创建符合 Anthropic 规范的聊天完成"""
-    openai_request = convert_anthropic_to_openai(request)
 
-    # Apply model mapping for /v1/messages endpoint
-    original_model = openai_request.model
+    # --- Resolve model to JB profile ID ---
+    original_model = request.model
+    is_maxthinking = original_model.endswith("-maxthinking")
+    jb_profile = original_model[: -len("-maxthinking")] if is_maxthinking else original_model
+
+    # Apply anthropic_model_mappings (from models.json)
+    if jb_profile in anthropic_model_mappings:
+        jb_profile = anthropic_model_mappings[jb_profile]
+    jb_profile = resolve_model_alias(jb_profile)
+
+    # --- Native Anthropic passthrough for supported models ---
+    native_id = JB_PROFILE_TO_NATIVE_ANTHROPIC.get(jb_profile)
+    if native_id:
+        account = await get_next_jetbrains_account()
+        auth_token = account["jwt"]
+
+        # Build native request body (pass through as-is, only replace model id)
+        body: Dict[str, Any] = {
+            "model": native_id,
+            "max_tokens": request.max_tokens,
+            "messages": [m.dict() for m in request.messages],
+            "stream": request.stream,
+        }
+        if request.system:
+            body["system"] = request.system
+        if request.tools:
+            body["tools"] = [t.dict() for t in request.tools]
+        if request.temperature is not None:
+            body["temperature"] = request.temperature
+        if request.top_p is not None:
+            body["top_p"] = request.top_p
+        if request.stop_sequences:
+            body["stop_sequences"] = request.stop_sequences
+
+        # Thinking parameters: client-provided takes priority; maxthinking adds defaults
+        if request.thinking:
+            body["thinking"] = request.thinking
+            if request.output_config:
+                body["output_config"] = request.output_config
+        elif is_maxthinking:
+            if native_id in ANTHROPIC_EXTENDED_THINKING_MODELS:
+                budget = max(1024, request.max_tokens - 1000)
+                body["thinking"] = {"type": "enabled", "budget_tokens": budget}
+            elif native_id in ANTHROPIC_ADAPTIVE_THINKING_MODELS:
+                body["thinking"] = {"type": "adaptive"}
+                body["output_config"] = {"effort": "high"}
+
+        print(f"[native-anthropic] profile={jb_profile} native_id={native_id} maxthinking={is_maxthinking} thinking={body.get('thinking')}")
+
+        headers = {
+            "Content-Type": "application/json",
+            "grazie-authenticate-jwt": auth_token,
+            "grazie-agent": '{"name":"aia:pycharm","version":"251.26094.80.13:251.26094.141"}',
+            "User-Agent": "ktor-client",
+        }
+
+        if request.stream:
+            async def native_stream_generator():
+                async with http_client.stream(
+                    "POST",
+                    "https://api.jetbrains.ai/user/v5/llm/anthropic/v1/messages",
+                    json=body,
+                    headers=headers,
+                ) as response:
+                    if response.status_code != 200:
+                        error_body = await response.aread()
+                        yield f"event: error\ndata: {error_body.decode('utf-8', errors='replace')}\n\n"
+                        return
+                    async for line in response.aiter_lines():
+                        if line:
+                            yield line + "\n"
+                        else:
+                            yield "\n"
+
+            return StreamingResponse(
+                native_stream_generator(),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+            )
+        else:
+            response = await http_client.post(
+                "https://api.jetbrains.ai/user/v5/llm/anthropic/v1/messages",
+                json=body,
+                headers=headers,
+            )
+            return Response(
+                content=response.content,
+                status_code=response.status_code,
+                media_type=response.headers.get("content-type", "application/json"),
+            )
+
+    # --- Fallback: existing JetBrains chat stream path ---
+    openai_request = convert_anthropic_to_openai(request)
+    openai_request.model = jb_profile
 
     # 1. Exact match in anthropic_model_mappings (from models.json config)
     if openai_request.model in anthropic_model_mappings:
