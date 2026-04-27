@@ -1222,11 +1222,15 @@ async def chat_completions(
 
     is_maxthinking = request.model.endswith("-maxthinking")
     if is_maxthinking:
+        resolved_profile = resolve_model_alias(request.model)
         data.append({"type": "int", "fqdn": "llm.parameters.length"})
         data.append({"type": "int", "value": 32000})
-        data.append({"type": "text", "fqdn": "llm.parameters.reasoning-effort"})
-        data.append({"type": "text", "value": "high"})
-        print(f"[maxthinking] /v1/chat/completions payload data={data}")
+        if not resolved_profile.startswith("anthropic-"):
+            # reasoning-effort is accepted by Gemini/OpenAI backends
+            # Anthropic backend rejects it: "Configuration parameters [reasoningEffort] are not supported for chat Anthropic provider"
+            data.append({"type": "text", "fqdn": "llm.parameters.reasoning-effort"})
+            data.append({"type": "text", "value": "high"})
+        print(f"[maxthinking] /v1/chat/completions profile={resolved_profile} payload data={data}")
 
     payload = {
         "prompt": "ij.chat.request.new-chat-on-start",
@@ -1635,11 +1639,15 @@ async def messages_completions(
 
     is_maxthinking = openai_request.model.endswith("-maxthinking")
     if is_maxthinking:
+        resolved_profile = resolve_model_alias(openai_request.model)
         data.append({"type": "int", "fqdn": "llm.parameters.length"})
         data.append({"type": "int", "value": 32000})
-        data.append({"type": "text", "fqdn": "llm.parameters.reasoning-effort"})
-        data.append({"type": "text", "value": "high"})
-        print(f"[maxthinking] /v1/messages payload data={data}")
+        if not resolved_profile.startswith("anthropic-"):
+            # reasoning-effort is accepted by Gemini/OpenAI backends
+            # Anthropic backend rejects it: "Configuration parameters [reasoningEffort] are not supported for chat Anthropic provider"
+            data.append({"type": "text", "fqdn": "llm.parameters.reasoning-effort"})
+            data.append({"type": "text", "value": "high"})
+        print(f"[maxthinking] /v1/messages profile={resolved_profile} payload data={data}")
 
     payload = {
         "prompt": "ij.chat.request.new-chat-on-start",
