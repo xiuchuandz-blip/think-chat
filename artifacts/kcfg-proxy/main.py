@@ -35,6 +35,7 @@ stats_write_lock = asyncio.Lock()
 class ChatMessage(BaseModel):
     role: str
     content: Optional[Union[str, List[Dict[str, Any]]]] = None
+    reasoning_content: Optional[str] = None
     tool_calls: Optional[List[Dict[str, Any]]] = None
     tool_call_id: Optional[str] = None
 
@@ -432,6 +433,8 @@ async def _tracking_stream(
                         delta = data["choices"][0].get("delta", {})
                         if delta.get("content"):
                             output_chars += len(delta["content"])
+                        if delta.get("reasoning_content"):
+                            output_chars += len(delta["reasoning_content"])
                 except Exception:
                     pass
             if line.strip() == "data: [DONE]":
@@ -1107,6 +1110,7 @@ async def aggregate_stream_for_non_stream_response(
 ) -> ChatCompletionResponse:
     """聚合流式响应为完整响应"""
     content_parts = []
+    reasoning_parts = []
     tool_calls_map = {}
     final_finish_reason = "stop"
 
@@ -1125,6 +1129,9 @@ async def aggregate_stream_for_non_stream_response(
 
                 if delta.get("content"):
                     content_parts.append(delta["content"])
+
+                if delta.get("reasoning_content"):
+                    reasoning_parts.append(delta["reasoning_content"])
 
                 if "tool_calls" in delta:
                     for tc_chunk in delta["tool_calls"]:
@@ -1155,14 +1162,22 @@ async def aggregate_stream_for_non_stream_response(
         final_tool_calls.append(v)
 
     full_content = "".join(content_parts) or None
+    full_reasoning = "".join(reasoning_parts) or None
 
     if final_tool_calls:
         message = ChatMessage(
-            role="assistant", content=full_content, tool_calls=final_tool_calls
+            role="assistant",
+            content=full_content,
+            reasoning_content=full_reasoning,
+            tool_calls=final_tool_calls,
         )
         final_finish_reason = "tool_calls"
     else:
-        message = ChatMessage(role="assistant", content=full_content)
+        message = ChatMessage(
+            role="assistant",
+            content=full_content,
+            reasoning_content=full_reasoning,
+        )
 
     return ChatCompletionResponse(
         model=model_name,
@@ -1194,10 +1209,14 @@ async def anthropic_native_sse_to_openai_stream_adapter(
     model_name: str,
 ) -> AsyncGenerator[str, None]:
     """将原生 Anthropic SSE 流转换为 OpenAI chat completion 流格式。
-    thinking_delta → reasoning_content，text_delta → content。"""
+    thinking_delta → reasoning_content，text_delta → content，tool_use → tool_calls。"""
     stream_id = f"chatcmpl-{uuid.uuid4().hex}"
     first_chunk_sent = False
     _finish_reason_map = {"end_turn": "stop", "max_tokens": "length", "tool_use": "tool_calls"}
+
+    # Track per-block-index info: maps Anthropic block index → OpenAI tool_call index
+    tool_blocks: Dict[int, Dict[str, Any]] = {}  # block_idx → {tc_index, id, name}
+    next_tc_index = 0
 
     async for line in sse_generator:
         line = line.strip()
@@ -1213,7 +1232,40 @@ async def anthropic_native_sse_to_openai_stream_adapter(
 
         event_type = data.get("type")
 
-        if event_type == "content_block_delta":
+        if event_type == "content_block_start":
+            block_idx = data.get("index", 0)
+            content_block = data.get("content_block", {})
+            if content_block.get("type") == "tool_use":
+                tc_index = next_tc_index
+                next_tc_index += 1
+                tool_blocks[block_idx] = {
+                    "tc_index": tc_index,
+                    "id": content_block.get("id"),
+                    "name": content_block.get("name"),
+                }
+                tc_chunk = {
+                    "index": tc_index,
+                    "id": content_block.get("id"),
+                    "type": "function",
+                    "function": {
+                        "name": content_block.get("name"),
+                        "arguments": "",
+                    },
+                }
+                if not first_chunk_sent:
+                    chunk_delta = {"role": "assistant", "tool_calls": [tc_chunk]}
+                    first_chunk_sent = True
+                else:
+                    chunk_delta = {"tool_calls": [tc_chunk]}
+                stream_resp = StreamResponse(
+                    id=stream_id,
+                    model=model_name,
+                    choices=[StreamChoice(delta=chunk_delta)],
+                )
+                yield f"data: {stream_resp.model_dump_json()}\n\n"
+
+        elif event_type == "content_block_delta":
+            block_idx = data.get("index", 0)
             delta = data.get("delta", {})
             delta_type = delta.get("type")
 
@@ -1240,6 +1292,21 @@ async def anthropic_native_sse_to_openai_stream_adapter(
                         first_chunk_sent = True
                     else:
                         chunk_delta = {"content": text}
+                    stream_resp = StreamResponse(
+                        id=stream_id,
+                        model=model_name,
+                        choices=[StreamChoice(delta=chunk_delta)],
+                    )
+                    yield f"data: {stream_resp.model_dump_json()}\n\n"
+
+            elif delta_type == "input_json_delta":
+                partial = delta.get("partial_json", "")
+                if partial and block_idx in tool_blocks:
+                    tc_chunk = {
+                        "index": tool_blocks[block_idx]["tc_index"],
+                        "function": {"arguments": partial},
+                    }
+                    chunk_delta = {"tool_calls": [tc_chunk]}
                     stream_resp = StreamResponse(
                         id=stream_id,
                         model=model_name,
@@ -1287,13 +1354,19 @@ async def chat_completions(
     if _native_id:
         # Build Anthropic-format request body
         _native_messages = []
-        _system_text = None
+        _system_parts = []
         for _m in request.messages:
             if _m.role == "system":
-                _system_text = extract_text_content(_m.content) if not isinstance(_m.content, str) else _m.content
+                _sys_text = _m.content if isinstance(_m.content, str) else extract_text_content(_m.content)
+                if _sys_text:
+                    _system_parts.append(_sys_text)
             else:
                 _content = _m.content if isinstance(_m.content, (str, list)) else str(_m.content)
                 _native_messages.append({"role": _m.role, "content": _content})
+
+        # Anthropic requires non-empty messages; if only system provided, add a placeholder user turn
+        if not _native_messages:
+            _native_messages.append({"role": "user", "content": " "})
 
         _native_body: Dict[str, Any] = {
             "model": _native_id,
@@ -1301,8 +1374,8 @@ async def chat_completions(
             "messages": _native_messages,
             "stream": True,
         }
-        if _system_text:
-            _native_body["system"] = _system_text
+        if _system_parts:
+            _native_body["system"] = "\n\n".join(_system_parts)
         if request.temperature is not None:
             _native_body["temperature"] = request.temperature
         if request.top_p is not None:
