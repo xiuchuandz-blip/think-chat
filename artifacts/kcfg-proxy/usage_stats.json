@@ -8,16 +8,16 @@
   },
   "apikey:sk-2q2btwp68a9ou0nqnlxxnn": {
     "label": "sk-2q2btwp68a9ou0nqnlxxnn",
-    "call_count": 8,
-    "input_chars": 113,
-    "output_chars": 1169,
-    "last_call_at": 1777259370.7446458
+    "call_count": 11,
+    "input_chars": 149,
+    "output_chars": 2437,
+    "last_call_at": 1777260593.915628
   },
   "license:ERGVIGF0D6": {
     "label": "ERGVIGF0D6",
-    "call_count": 3,
-    "input_chars": 34,
-    "output_chars": 291,
-    "last_call_at": 1777259370.7446432
+    "call_count": 6,
+    "input_chars": 70,
+    "output_chars": 1559,
+    "last_call_at": 1777260593.9156253
   }
 }

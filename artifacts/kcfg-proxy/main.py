@@ -1189,6 +1189,81 @@ def extract_text_content(content: Optional[Union[str, List[Dict[str, Any]]]]) ->
     return ""
 
 
+async def anthropic_native_sse_to_openai_stream_adapter(
+    sse_generator: AsyncGenerator[str, None],
+    model_name: str,
+) -> AsyncGenerator[str, None]:
+    """将原生 Anthropic SSE 流转换为 OpenAI chat completion 流格式。
+    thinking_delta → reasoning_content，text_delta → content。"""
+    stream_id = f"chatcmpl-{uuid.uuid4().hex}"
+    first_chunk_sent = False
+    _finish_reason_map = {"end_turn": "stop", "max_tokens": "length", "tool_use": "tool_calls"}
+
+    async for line in sse_generator:
+        line = line.strip()
+        if not line or not line.startswith("data:"):
+            continue
+        data_str = line[5:].strip()
+        if data_str == "[DONE]":
+            break
+        try:
+            data = json.loads(data_str)
+        except json.JSONDecodeError:
+            continue
+
+        event_type = data.get("type")
+
+        if event_type == "content_block_delta":
+            delta = data.get("delta", {})
+            delta_type = delta.get("type")
+
+            if delta_type == "thinking_delta":
+                thinking_text = delta.get("thinking", "")
+                if thinking_text:
+                    if not first_chunk_sent:
+                        chunk_delta = {"role": "assistant", "reasoning_content": thinking_text}
+                        first_chunk_sent = True
+                    else:
+                        chunk_delta = {"reasoning_content": thinking_text}
+                    stream_resp = StreamResponse(
+                        id=stream_id,
+                        model=model_name,
+                        choices=[StreamChoice(delta=chunk_delta)],
+                    )
+                    yield f"data: {stream_resp.model_dump_json()}\n\n"
+
+            elif delta_type == "text_delta":
+                text = delta.get("text", "")
+                if text:
+                    if not first_chunk_sent:
+                        chunk_delta = {"role": "assistant", "content": text}
+                        first_chunk_sent = True
+                    else:
+                        chunk_delta = {"content": text}
+                    stream_resp = StreamResponse(
+                        id=stream_id,
+                        model=model_name,
+                        choices=[StreamChoice(delta=chunk_delta)],
+                    )
+                    yield f"data: {stream_resp.model_dump_json()}\n\n"
+
+        elif event_type == "message_delta":
+            stop_reason = data.get("delta", {}).get("stop_reason")
+            finish_reason = _finish_reason_map.get(stop_reason or "", "stop")
+            stream_resp = StreamResponse(
+                id=stream_id,
+                model=model_name,
+                choices=[StreamChoice(delta={}, finish_reason=finish_reason)],
+            )
+            yield f"data: {stream_resp.model_dump_json()}\n\n"
+
+        elif event_type == "error":
+            err_msg = data.get("error", {}).get("message", str(data))
+            print(f"[native-anthropic SSE error] {err_msg}")
+
+    yield "data: [DONE]\n\n"
+
+
 @app.post("/v1/chat/completions")
 async def chat_completions(
     request: ChatCompletionRequest, client_key: str = Depends(authenticate_client)
@@ -1201,6 +1276,88 @@ async def chat_completions(
     account = await get_next_jetbrains_account()
     auth_token = account["jwt"]
     _input_chars = _request_input_chars(request.messages)
+
+    # --- Native Anthropic passthrough for /v1/chat/completions ---
+    # Detect native Anthropic models (including -maxthinking variants)
+    _is_maxthinking = request.model.endswith("-maxthinking")
+    _jb_profile_raw = request.model[: -len("-maxthinking")] if _is_maxthinking else request.model
+    _jb_profile_resolved = resolve_model_alias(_jb_profile_raw)
+    _native_id = JB_PROFILE_TO_NATIVE_ANTHROPIC.get(_jb_profile_resolved)
+
+    if _native_id:
+        # Build Anthropic-format request body
+        _native_messages = []
+        _system_text = None
+        for _m in request.messages:
+            if _m.role == "system":
+                _system_text = extract_text_content(_m.content) if not isinstance(_m.content, str) else _m.content
+            else:
+                _content = _m.content if isinstance(_m.content, (str, list)) else str(_m.content)
+                _native_messages.append({"role": _m.role, "content": _content})
+
+        _native_body: Dict[str, Any] = {
+            "model": _native_id,
+            "max_tokens": request.max_tokens or 4096,
+            "messages": _native_messages,
+            "stream": True,
+        }
+        if _system_text:
+            _native_body["system"] = _system_text
+        if request.temperature is not None:
+            _native_body["temperature"] = request.temperature
+        if request.top_p is not None:
+            _native_body["top_p"] = request.top_p
+        if request.stop:
+            _native_body["stop_sequences"] = request.stop if isinstance(request.stop, list) else [request.stop]
+
+        # Inject thinking parameters for -maxthinking models
+        if _is_maxthinking:
+            if _native_id in ANTHROPIC_EXTENDED_THINKING_MODELS:
+                _budget = max(1024, (_native_body["max_tokens"]) - 1000)
+                _native_body["thinking"] = {"type": "enabled", "budget_tokens": _budget}
+            elif _native_id in ANTHROPIC_ADAPTIVE_THINKING_MODELS:
+                _native_body["thinking"] = {"type": "adaptive"}
+                _native_body["output_config"] = {"effort": "high"}
+
+        _native_headers = {
+            "Content-Type": "application/json",
+            "grazie-authenticate-jwt": auth_token,
+            "grazie-agent": '{"name":"aia:pycharm","version":"251.26094.80.13:251.26094.141"}',
+            "User-Agent": "ktor-client",
+        }
+        print(f"[native-anthropic /v1/chat/completions] profile={_jb_profile_resolved} native_id={_native_id} maxthinking={_is_maxthinking} thinking={_native_body.get('thinking')}")
+
+        async def _native_chat_sse_generator():
+            try:
+                async with http_client.stream(
+                    "POST",
+                    "https://api.jetbrains.ai/user/v5/llm/anthropic/v1/messages",
+                    json=_native_body,
+                    headers=_native_headers,
+                ) as _resp:
+                    if _resp.status_code == 477:
+                        account["has_quota"] = False
+                        account["last_quota_check"] = time.time()
+                        await _save_accounts_to_file()
+                        print(f"Account {account.get('licenseId')} has no quota (477) on native chat path.")
+                    if _resp.status_code != 200:
+                        _err = await _resp.aread()
+                        print(f"[native-anthropic /v1/chat/completions] error {_resp.status_code}: {_err.decode('utf-8', errors='replace')}")
+                        return
+                    async for _line in _resp.aiter_lines():
+                        yield _line
+            except Exception as _e:
+                print(f"[native-anthropic /v1/chat/completions] exception: {_e}")
+
+        _openai_stream = anthropic_native_sse_to_openai_stream_adapter(
+            _native_chat_sse_generator(), request.model
+        )
+        _tracked = _tracking_stream(_openai_stream, account, _input_chars, client_key, model_name=request.model)
+
+        if request.stream:
+            return StreamingResponse(_tracked, media_type="text/event-stream")
+        else:
+            return await aggregate_stream_for_non_stream_response(_tracked, request.model)
 
     # 从历史消息中创建 tool_call_id 到 function_name/arguments 的映射
     tool_id_to_func_name_map = {}
