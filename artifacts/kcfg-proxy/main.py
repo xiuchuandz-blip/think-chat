@@ -927,6 +927,10 @@ async def openai_stream_adapter(
                     data = json.loads(line[6:])
                     event_type = data.get("type")
 
+                    # [DEBUG] print raw event type for every JetBrains stream event
+                    if model_name and "maxthinking" in model_name:
+                        print(f"[JB-RAW] event_type={event_type} keys={list(data.keys())} snippet={str(data)[:120]}")
+
                     if event_type == "Thinking":
                         thinking_content = data.get("content", "")
                         if thinking_content:
